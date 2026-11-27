@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>Add Detour to {{BROWSER}}</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f4f6f7; --card: #ffffff; --line: #e1e5e8; --text: #15191c; --muted: #5d6970;
+      --brand: #0e9f7e; --brand-ink: #ffffff; --brand-soft: #e1f4ee; --brand-text: #08745b;
+      --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #15181b; --card: #1d2125; --line: #2d3338; --text: #e7ebed; --muted: #98a4ac;
+        --brand: #22b892; --brand-ink: #062119; --brand-soft: #123a30; --brand-text: #5fd6b4;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 640px; margin: 0 auto; padding: 40px 16px 64px; display: grid; gap: 16px; }
+    h1 { margin: 0; font-size: 24px; letter-spacing: -0.01em; }
+    .lead { margin: 4px 0 0; color: var(--muted); }
+    ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; counter-reset: step; }
+    li { counter-increment: step; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 16px 60px; position: relative; }
+    li::before {
+      content: counter(step); position: absolute; left: 16px; top: 16px; width: 28px; height: 28px; border-radius: 50%;
+      display: grid; place-items: center; background: var(--brand); color: var(--brand-ink); font-weight: 700; font-size: 14px;
+    }
+    li p { margin: 0; }
+    .copy { display: flex; gap: 8px; margin-top: 10px; align-items: stretch; }
+    .copy code {
+      flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+      font: 13px/1.4 var(--mono); overflow-wrap: anywhere;
+    }
+    button {
+      flex: none; font: inherit; font-weight: 600; font-size: 14px; padding: 0 14px; border-radius: 8px; cursor: pointer;
+      border: 1px solid var(--brand); background: var(--brand); color: var(--brand-ink);
+    }
+    button.done { background: var(--brand-soft); color: var(--brand-text); }
+    .note { margin: 0; padding: 14px 16px; border-radius: 14px; background: var(--brand-soft); }
+    .small { font-size: 13px; color: var(--muted); margin: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Add Detour to {{BROWSER}}</h1>
+      <p class="lead">Three steps. Browsers don’t let other programs add extensions or open this page for you, so it’s done by hand once.</p>
+    </header>
+    <ol>
+      <li>
+        <p><strong>Open the extensions page.</strong> Copy this, paste it into the address bar and press Enter.</p>
+        <div class="copy"><code>{{PAGE}}</code><button type="button" data-copy="{{PAGE}}">Copy</button></div>
+      </li>
+      <li>
+        <p><strong>Turn on Developer mode.</strong> It’s a switch at the top right of that page (bottom left in Opera).</p>
+      </li>
+      <li>
+        <p><strong>Click Load unpacked</strong>, paste this folder into the folder box and click <b>Select Folder</b>.</p>
+        <div class="copy"><code>{{FOLDER}}</code><button type="button" data-copy="{{FOLDER}}">Copy</button></div>
+      </li>
+    </ol>
+    <p class="note">That’s it. Detour’s settings open and help you add exits: servers from your VPN, or Tor. Pin Detour’s icon to the toolbar to see what it detours on each page.</p>
+    <p class="small">Detour isn’t in the Chrome Web Store yet, which is why it needs Developer mode. Leave the folder where it is: the browser runs Detour from there. Running Install Detour again updates it.</p>
+  </main>
+  <script>
+    for (const button of document.querySelectorAll('[data-copy]')) {
+      button.addEventListener('click', async () => {
+        const text = button.dataset.copy;
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const area = Object.assign(document.createElement('textarea'), { value: text });
+          document.body.append(area);
+          area.select();
+          document.execCommand('copy');
+          area.remove();
+        }
+        button.textContent = 'Copied';
+        button.classList.add('done');
+        setTimeout(() => { button.textContent = 'Copy'; button.classList.remove('done'); }, 2000);
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,621 @@
+"""End-to-end check of the Detour extension in a throwaway headless Brave profile.
+
+The extension is loaded from a copy without its fixed ID, so a Detour helper installed on this
+PC never answers it (the helper only talks to the real ID).
+
+Exits used (ports 25344-25351 are the ones "Find exits on this PC" looks at):
+  25344  whatever is there already (the real Detour 1.0 wireproxy on this PC, if running)
+  25345  test SOCKS5 proxy that can be switched dead (accepts, then refuses every CONNECT)
+  25346  real Tor, started from the downloaded expert bundle
+  25347  test SOCKS5 proxy that relays directly (so it "connects but doesn't detour")
+  25348  nothing
+  18083  test HTTP proxy that wants a password
+Brave also writes a NetLog, which is searched afterwards for local DNS lookups of detoured sites.
+"""
+
+import base64
+import hashlib
+import http.server
+import os
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+try:
+    from websockets.sync.client import connect  # noqa: E402
+except ImportError:
+    sys.exit("This test needs the websockets package: python -m pip install websockets")
+
+import test_proxies  # noqa: E402
+
+BRAVE = os.environ.get("DETOUR_BRAVE", r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe")
+EXT = str(ROOT / "extension")
+CACHE = ROOT / "tests" / ".cache"
+OUT = HERE / "out"
+NETLOG = OUT / "netlog.json"
+WEB, HTTPP, CDP_PORT = 18081, 18083, 9339
+SWITCHED, TORP, RELAY, NOTHING = 25345, 25346, 25347, 25348
+PAGE_URL = f"http://127.0.0.1:{WEB}/"
+IMGUR = ["imgur.com", "imgur.io"]
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok)))
+    print(("PASS  " if ok else "FAIL  ") + name + (f"  [{mask(detail)}]" if detail != "" else ""), flush=True)
+
+
+def mask(value):
+    return re.sub(r"\b(\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}\b", r"\1.x.x", str(value))
+
+
+PAGES = {
+    "/": b"""<!doctype html><html><head><title>Detour test</title><meta name="referrer" content="no-referrer"></head><body>
+<h1>Detour test page</h1>
+<img id="imgur" src="https://i.imgur.com/removed.png" width="100">
+<img id="other" src="https://www.google.com/favicon.ico" width="32">
+<img id="blocked" src="/blocked.png" width="32">
+<img id="reason" src="/reason.png" width="32">
+</body></html>""",
+    "/http.html": b"""<!doctype html><html><head><meta name="referrer" content="no-referrer"></head><body><img id="imgur" src="http://i.imgur.com/removed.png?e2e=http"></body></html>""",
+    "/countries.html": b"""<!doctype html><html><head><meta name="referrer" content="no-referrer"></head><body>
+<img src="https://i.imgur.com/removed.png?e2e=country"><img src="https://example.org/?e2e=country"></body></html>""",
+    "/prefetch.html": b"""<!doctype html><html><head><meta name="referrer" content="no-referrer">
+<link rel="dns-prefetch" href="//i.imgur.com"><link rel="dns-prefetch" href="//s.imgur.com">
+<link rel="preconnect" href="https://imgur.com"></head>
+<body><a href="https://imgur.com/gallery">imgur</a><img src="https://i.imgur.com/removed.png?e2e=prefetch"></body></html>""",
+}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/blocked.png":
+            self.send_response(451, "Unavailable For Legal Reasons")
+            body, ctype = b"blocked", "text/plain"
+        elif path == "/reason.png":
+            # A site-chosen reason phrase: long, with a block phrase in it.
+            self.send_response(200, "Content not available in your country " + "x" * 300)
+            body, ctype = b"png", "image/png"
+        else:
+            self.send_response(200)
+            body, ctype = PAGES.get(path, b"not found"), "text/html"
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class CDP:
+    def __init__(self, url):
+        self.ws = connect(url, max_size=None, open_timeout=15, legacy=True)
+        self.next_id = 0
+        self.events = []
+
+    def send(self, method, params=None, session=None, timeout=90):
+        self.next_id += 1
+        mid = self.next_id
+        msg = {"id": mid, "method": method, "params": params or {}}
+        if session:
+            msg["sessionId"] = session
+        self.ws.send(json.dumps(msg))
+        deadline = time.time() + timeout
+        while True:
+            m = json.loads(self.ws.recv(timeout=max(0.1, deadline - time.time())))
+            if m.get("id") == mid:
+                if "error" in m:
+                    raise RuntimeError(f"{method}: {m['error']}")
+                return m.get("result", {})
+            self.events.append(m)
+
+    def pump(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                self.events.append(json.loads(self.ws.recv(timeout=0.1)))
+            except TimeoutError:
+                pass
+
+    def attach(self, target_id):
+        return self.send("Target.attachToTarget", {"targetId": target_id, "flatten": True})["sessionId"]
+
+    def open(self, url):
+        return self.attach(self.send("Target.createTarget", {"url": url})["targetId"])
+
+    def ev(self, session, js, timeout=90):
+        r = self.send("Runtime.evaluate", {"expression": f"(async () => {{ {js} }})()", "awaitPromise": True, "returnByValue": True}, session, timeout)
+        if "exceptionDetails" in r:
+            raise RuntimeError(json.dumps(r["exceptionDetails"])[:1500])
+        return r["result"].get("value")
+
+    def wait_loaded(self, session, timeout=30):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                if self.ev(session, "return document.readyState") == "complete":
+                    time.sleep(0.6)
+                    return
+            except RuntimeError:
+                pass
+            time.sleep(0.2)
+        raise TimeoutError("page did not load")
+
+    def screenshot(self, session, path, width, dark=False):
+        self.send("Page.bringToFront", {}, session)
+        self.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark" if dark else "light"}]}, session)
+        self.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 600, "deviceScaleFactor": 2, "mobile": False}, session)
+        time.sleep(0.4)
+        height = self.ev(session, "return Math.ceil(document.documentElement.scrollHeight)")
+        self.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 2, "mobile": False}, session)
+        time.sleep(0.4)
+        Path(path).write_bytes(base64.b64decode(self.send("Page.captureScreenshot", {"format": "png"}, session)["data"]))
+
+
+def wait_for_cdp():
+    for _ in range(100):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json/version", timeout=1) as r:
+                return json.load(r)["webSocketDebuggerUrl"]
+        except Exception:
+            time.sleep(0.2)
+    raise RuntimeError("Brave's debugging port never opened")
+
+
+def ensure_tor():
+    """Downloads the Tor build pinned in detour-setup.ps1 (once), checks its SHA-256 and unpacks it."""
+    script = (ROOT / "setup" / "detour-setup.ps1").read_text(encoding="ascii")
+    block = script[script.index("$Tor = @{"):]
+    url = re.search(r"Url\s*=\s*'([^']+)'", block).group(1)
+    m = re.search(r"amd64\s*=\s*@\{\s*File = '([^']+)'; Sha256 = '([0-9A-F]{64})'", block)
+    name, sha = m.group(1), m.group(2)
+    target = CACHE / name.replace(".tar.gz", "")
+    if (target / "tor" / "tor.exe").exists():
+        return target
+    CACHE.mkdir(parents=True, exist_ok=True)
+    archive = CACHE / name
+    if not archive.exists():
+        print(f"Downloading {name}")
+        urllib.request.urlretrieve(url.replace("{0}", name), archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest().upper() != sha:
+        archive.unlink()
+        raise RuntimeError(f"{name} doesn't match the pinned SHA-256")
+    target.mkdir()
+    subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "tar.exe"), "-xzf", str(archive), "-C", str(target),
+                    "tor/tor.exe", "data/geoip", "data/geoip6"], check=True)
+    return target
+
+
+TOR = None
+
+
+def start_tor(workdir):
+    data = workdir / "tor-data"
+    data.mkdir()
+    torrc = workdir / "torrc"
+    torrc.write_text(
+        f"SocksPort 127.0.0.1:{TORP}\nClientOnly 1\nExcludeExitNodes {{gb}},{{??}}\nDataDirectory {data}\n"
+        f"GeoIPFile {TOR / 'data' / 'geoip'}\nGeoIPv6File {TOR / 'data' / 'geoip6'}\nLog notice stdout\nMaxCircuitDirtiness 15\n"
+    )
+    proc = subprocess.Popen([str(TOR / "tor" / "tor.exe"), "-f", str(torrc), "--defaults-torrc", str(workdir / "none")],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    start = time.time()
+    for line in proc.stdout:
+        if "Bootstrapped 100%" in line:
+            print(f"Tor ready in {time.time() - start:.0f}s")
+            threading.Thread(target=lambda: [None for _ in proc.stdout], daemon=True).start()
+            return proc
+        if time.time() - start > 120:
+            break
+    raise RuntimeError("Tor did not bootstrap")
+
+
+def exit_(port, scheme="socks5", host="127.0.0.1", **extra):
+    return {"scheme": scheme, "host": host, "port": port, "username": "", "password": "", **extra}
+
+
+def extension_copy(dest):
+    """Copies the extension without the manifest's "key", which fixes its ID. A Detour helper
+    installed on this PC only answers that ID, so tests can never reach it."""
+    shutil.copytree(EXT, dest)
+    manifest = Path(dest, "manifest.json")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data.pop("key", None)
+    manifest.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return str(dest)
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="e2e-", dir=str(HERE)))
+    servers = test_proxies.Servers()
+    switch = servers.socks(SWITCHED, "switched", test_proxies.Switch(dead=True))
+    servers.socks(RELAY, "relay")
+    servers.http_auth(HTTPP, "detour:s3cret")
+    plog = servers.log
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", WEB), Handler)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    global TOR
+    TOR = ensure_tor()
+    tor = start_tor(work)
+
+    profile = work / "profile"
+    ext = extension_copy(work / "extension")
+    if NETLOG.exists():
+        NETLOG.unlink()
+    proc = subprocess.Popen(
+        [
+            BRAVE, "--headless=new", f"--user-data-dir={profile}", f"--remote-debugging-port={CDP_PORT}",
+            f"--load-extension={ext}", f"--disable-extensions-except={ext}",
+            "--disable-features=DisableLoadExtensionCommandLineSwitch", f"--log-net-log={NETLOG}",
+            "--no-first-run", "--no-default-browser-check", "--disable-component-update", "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    cdp = None
+    try:
+        cdp = CDP(wait_for_cdp())
+        print("Brave:", cdp.send("Browser.getVersion")["product"])
+        ext_id = None
+        for _ in range(50):
+            for t in cdp.send("Target.getTargets")["targetInfos"]:
+                if t["type"] == "service_worker" and t["url"].endswith("/background.js"):
+                    ext_id = t["url"].split("/")[2]
+            if ext_id:
+                break
+            time.sleep(0.2)
+        check("extension loads and its service worker starts", ext_id, ext_id)
+        sw_target = next(t["targetId"] for t in cdp.send("Target.getTargets")["targetInfos"] if t["type"] == "service_worker" and ext_id and ext_id in t["url"])
+        sw = cdp.attach(sw_target)
+        cdp.send("Runtime.enable", {}, sw)
+
+        def sw_console():
+            out = []
+            for e in cdp.events:
+                if e.get("sessionId") == sw and e.get("method") == "Runtime.consoleAPICalled" and e["params"]["type"] in ("warning", "error"):
+                    out.append(" ".join(str(a.get("value", a.get("description", ""))) for a in e["params"]["args"]))
+                if e.get("sessionId") == sw and e.get("method") == "Runtime.exceptionThrown":
+                    out.append(json.dumps(e["params"]["exceptionDetails"])[:300])
+            return out
+        if not ext_id:
+            return
+        base = f"chrome-extension://{ext_id}"
+        time.sleep(1)
+        pages = [t["url"] for t in cdp.send("Target.getTargets")["targetInfos"] if t["type"] == "page"]
+        check("settings page opens on first install", any(u.startswith(f"{base}/options.html") for u in pages))
+
+        opts = cdp.open(f"{base}/options.html?e2e")
+        cdp.wait_loaded(opts)
+        status = lambda tab=-1: cdp.ev(opts, f"return await chrome.runtime.sendMessage({{type: 'status', tabId: {tab}}})")  # noqa: E731
+        proxy = lambda: cdp.ev(opts, "return await chrome.proxy.settings.get({})")  # noqa: E731
+
+        def pac_var(name):
+            data = proxy()["value"].get("pacScript", {}).get("data", "")
+            m = re.search(rf"^var {name} = (.*);$", data, re.M)
+            return json.loads(m.group(1)) if m else {}
+
+        def route(country="*"):
+            """The PAC route for sites set to `country` (settings saved without countries use any)."""
+            return pac_var("ROUTES").get(country)
+
+        def diag():
+            st = status()
+            rules = cdp.ev(opts, "return (await chrome.declarativeNetRequest.getSessionRules()).length")
+            return f"enabled={st['settings']['enabled']} exits={[e['port'] for e in st['settings']['exits']]} route={route()} httpsRules={rules}"
+
+        def set_settings(**overrides):
+            s = {"enabled": True, "exits": [exit_(RELAY)], "fallbackDirect": False, "domains": IMGUR}
+            s.update(overrides)
+            cdp.ev(opts, f"await chrome.storage.local.set({{settings: {json.dumps(s)}}}); return true")
+            time.sleep(0.8)
+
+        # ------------------------------------------------ first visit: Find exits on this PC
+        st = status()
+        check("a fresh install sends sites through the United States by default", st["settings"]["defaultCountry"] == "US", st["settings"]["defaultCountry"])
+        for _ in range(80):
+            st = status()
+            if st["health"]["lastProbeAt"]:
+                break
+            time.sleep(0.5)
+        keys = [e["key"] for e in st["settings"]["exits"]]
+        health = st["health"]["exits"]
+        print("      scan found:", [(k, health.get(k, {}).get("state"), health.get(k, {}).get("loc")) for k in keys])
+        check("first visit looks for exits by itself", st["health"]["lastProbeAt"] > 0)
+        check("scan keeps a running-but-broken exit (25345)", f"socks5://127.0.0.1:{SWITCHED}" in keys and health.get(f"socks5://127.0.0.1:{SWITCHED}", {}).get("state") == "down")
+        check("scan finds the Tor exit and sees the Tor network", health.get(f"socks5://127.0.0.1:{TORP}", {}).get("loc") == "T1", health.get(f"socks5://127.0.0.1:{TORP}"))
+        check("scan spots an exit that doesn't change your IP", health.get(f"socks5://127.0.0.1:{RELAY}", {}).get("state") == "not-detouring")
+        check("scan leaves out ports with nothing running (25348)", f"socks5://127.0.0.1:{NOTHING}" not in keys)
+        check("scan puts Tor last", keys[-1] == f"socks5://127.0.0.1:{TORP}", keys)
+        print("      (after scan:", mask(diag()) + ")")
+        # The test exits are all over the place, so let sites use any of them.
+        cdp.ev(opts, "const s = (await chrome.storage.local.get('settings')).settings; s.defaultCountry = '*'; await chrome.storage.local.set({settings: s}); return true")
+        time.sleep(0.8)
+        p = proxy()
+        check("PAC is mandatory (fails closed instead of going direct)", p["value"].get("pacScript", {}).get("mandatory") is True)
+        r = route()
+        check("working exits are tried first, broken ones last", r and r.index(f":{TORP}") < r.index(f":{RELAY}") < r.index(f":{SWITCHED}") and "DIRECT" not in r, r)
+        cdp.screenshot(opts, OUT / "options-after-scan.png", 820)
+
+        # ------------------------------------------------ automatic failover between exits
+        switch.dead = False
+        set_settings(exits=[exit_(SWITCHED), exit_(RELAY)])
+        cdp.ev(opts, "return await chrome.runtime.sendMessage({type: 'test'})")
+        check("both healthy: your order is kept", route() == f"SOCKS5 127.0.0.1:{SWITCHED}; SOCKS5 127.0.0.1:{RELAY}", route())
+
+        # A tunnel that silently died: the proxy takes the CONNECT and never answers.
+        switch.hang = True
+        switch.dead = True
+        plog.clear()
+        page = cdp.open("about:blank")
+        cdp.send("Network.enable", {}, page)
+        cdp.send("Network.setCacheDisabled", {"cacheDisabled": True}, page)
+        started = time.time()
+        cdp.send("Page.navigate", {"url": PAGE_URL}, page)
+        cdp.wait_loaded(page, 90)
+        print(f"      (page with a hanging exit 1 loaded in {time.time() - started:.0f}s)")
+        cdp.pump(1)
+        check("exit 1 dies: Brave tries it first...", "i.imgur.com:443" in plog.targets("switched"), plog.entries())
+        check("...then falls back to exit 2", "i.imgur.com:443" in plog.targets("relay"))
+        failed = [e["params"] for e in cdp.events if e.get("sessionId") == page and e.get("method") == "Network.loadingFailed"]
+        check("the image still loads", cdp.ev(page, "return document.getElementById('imgur').naturalWidth") > 0, failed[:2])
+        check("other sites never touch an exit", not any("google" in t for t in plog.targets()))
+        reordered = False
+        for _ in range(60):
+            if route() == f"SOCKS5 127.0.0.1:{RELAY}; SOCKS5 127.0.0.1:{SWITCHED}":
+                reordered = True
+                break
+            time.sleep(1)
+        check("Detour notices the slow, dead exit and moves it to the back", reordered, f"{route()} after {time.time() - started:.0f}s")
+        alarm = cdp.ev(opts, "return await chrome.alarms.get('detour-recheck')")
+        check("with fallbacks, Detour also re-checks exits on a timer", alarm and alarm.get("periodInMinutes") in (5, 10), alarm)
+        switch.hang = False
+        tab_id = cdp.ev(opts, f"return (await chrome.tabs.query({{url: '{PAGE_URL}*'}}))[0].id")
+        popup = cdp.open(f"{base}/popup.html?tab={tab_id}")
+        cdp.wait_loaded(popup)
+        alert = cdp.ev(popup, "return document.getElementById('alerts').textContent")
+        check("popup says exit 1 is down and exit 2 is in use", "Exit 1 isn’t working" in alert and "exit 2" in alert, alert)
+        cdp.screenshot(popup, OUT / "popup-fallback.png", 340)
+
+        switch.dead = False
+        cdp.ev(opts, "return await chrome.runtime.sendMessage({type: 'test'})")
+        check("exit 1 back: it's first again", route() == f"SOCKS5 127.0.0.1:{SWITCHED}; SOCKS5 127.0.0.1:{RELAY}", route())
+
+        # ------------------------------------------------ per-page notes, block detection
+        st = status(tab_id)
+        t = st["tab"] or {}
+        check("popup data: Imgur counted as detoured", t.get("routed", {}).get("i.imgur.com", {}).get("n", 0) >= 1, t.get("routed"))
+        check("popup data: HTTP 451 flagged as geo-blocked", "127.0.0.1" in t.get("blocked", {}), t.get("blocked"))
+        why = t.get("blocked", {}).get("127.0.0.1", {}).get("why", "")
+        print(f"      (blocked why: {why[:100]!r})")
+        badge = cdp.ev(opts, f"return await chrome.action.getBadgeText({{tabId: {tab_id}}})")
+        check("badge suggests the blocked site", badge == "1", repr(badge))
+
+        # Long, site-chosen reason phrases are trimmed. (/reason.png is also 127.0.0.1, so check the helper directly.)
+        reason_ok = all(len(e.get("why", "")) <= 90 for e in t.get("blocked", {}).values())
+        check("site-chosen reason phrases are cut to a short length", reason_ok, [len(e.get("why", "")) for e in t.get("blocked", {}).values()])
+
+        # ------------------------------------------------ Tor as the exit: a real unblock
+        set_settings(exits=[exit_(TORP)])
+        cdp.ev(opts, "return await chrome.runtime.sendMessage({type: 'test'})")
+        print("      (after Tor test:", mask(diag()) + ")")
+        statuses = []
+        resp = []
+        for attempt in range(4):
+            # Imgur turns some Tor exit relays away with 403; a new circuit (new relay) usually works.
+            cdp.events.clear()
+            cdp.send("Page.reload", {"ignoreCache": True}, page)
+            cdp.wait_loaded(page, 60)
+            cdp.pump(3)
+            resp = [e["params"]["response"] for e in cdp.events if e.get("sessionId") == page and e.get("method") == "Network.responseReceived" and "i.imgur.com/removed.png" in e["params"]["response"]["url"]]
+            statuses.append(resp[0]["status"] if resp else None)
+            if resp and resp[0]["status"] == 200:
+                break
+            time.sleep(16)
+        size = None
+        if resp:
+            headers = {k.lower(): v for k, v in resp[0]["headers"].items()}
+            size = headers.get("content-length")
+            print(f"      (Imgur via Tor: statuses {statuses}, last content-length={size}; the UK placeholder is 34641 bytes)")
+        check("through Tor, Imgur serves the real image (not the UK placeholder)", resp and resp[0]["status"] == 200 and size and size != "34641", f"{statuses} {size}")
+        check("the image loads in the page", cdp.ev(page, "return document.getElementById('imgur').naturalWidth") > 0)
+
+        # ------------------------------------------------ HTTPS upgrade for detoured sites
+        set_settings(exits=[exit_(RELAY)])
+        print("      (before HTTPS check:", mask(diag()) + ")")
+        rules = cdp.ev(opts, "return await chrome.declarativeNetRequest.getSessionRules()")
+        if not rules:
+            print("      (service worker console:", sw_console()[-6:], ")")
+        check("HTTPS rule covers the detoured sites (not IP addresses)", rules and rules[0]["action"]["type"] == "upgradeScheme" and sorted(rules[0]["condition"]["requestDomains"]) == IMGUR, rules)
+        def served(url_part):
+            """(remote ip:port, status, redirected-from-http) for the page's request matching url_part."""
+            out = None
+            for e in cdp.events:
+                if e.get("sessionId") != page:
+                    continue
+                if e.get("method") == "Network.responseReceived" and url_part in e["params"]["response"]["url"]:
+                    r = e["params"]["response"]
+                    out = (f"{r.get('remoteIPAddress')}:{r.get('remotePort')}", r.get("status"), r["url"])
+            return out
+
+        cdp.events.clear()
+        cdp.send("Page.navigate", {"url": f"{PAGE_URL}http.html"}, page)
+        cdp.wait_loaded(page)
+        cdp.pump(2)
+        upgraded = [e["params"] for e in cdp.events if e.get("sessionId") == page and e.get("method") == "Network.requestWillBeSent"
+                    and e["params"]["request"]["url"].startswith("https://i.imgur.com/removed.png?e2e=http") and e["params"].get("redirectResponse", {}).get("status") == 307]
+        got = served("removed.png?e2e=http")
+        check("plain-http Imgur image is upgraded to HTTPS before it leaves", upgraded and got and got[2].startswith("https://"), got)
+        check("...and goes through the exit", got and got[0] == f"127.0.0.1:{RELAY}", got)
+
+        # ------------------------------------------------ DNS: detoured sites are looked up at the exit
+        cdp.events.clear()
+        cdp.send("Page.navigate", {"url": f"{PAGE_URL}prefetch.html"}, page)
+        cdp.wait_loaded(page)
+        cdp.pump(3)
+        got = served("removed.png?e2e=prefetch")
+        check("prefetch page's Imgur image went through the exit", got and got[0] == f"127.0.0.1:{RELAY}", got)
+
+        # ------------------------------------------------ password-protected exit as the fallback
+        switch.dead = True
+        set_settings(exits=[exit_(SWITCHED), exit_(HTTPP, scheme="http", username="detour", password="s3cret")])
+        plog.clear()
+        cdp.send("Page.navigate", {"url": PAGE_URL}, page)
+        cdp.wait_loaded(page)
+        cdp.pump(2)
+        check("HTTP exit with a password works as the fallback", ("http-connect", "i.imgur.com:443") in plog.entries(), plog.entries())
+        set_settings(exits=[exit_(HTTPP, scheme="http", host="localhost", username="detour", password="wrong")])
+        plog.clear()
+        cdp.send("Page.reload", {"ignoreCache": True}, page)
+        cdp.wait_loaded(page)
+        cdp.pump(3)
+        challenges = len(plog.entries("http-407"))
+        check("wrong password doesn't loop", 0 < challenges <= 4, f"{challenges} challenges")
+        st = status()
+        check("wrong password is reported", "rejected" in ((st["health"].get("lastError") or {}).get("error") or ""), st["health"].get("lastError"))
+        exits = st["settings"]["exits"]
+        check("passwords never leave the background worker", exits and "password" not in exits[0] and exits[0]["hasAuth"])
+
+        # ------------------------------------------------ every exit down
+        set_settings(exits=[exit_(SWITCHED)])
+        result = cdp.ev(opts, "return await chrome.runtime.sendMessage({type: 'test'})")
+        check("all exits down: the test says so", result["exits"][0]["state"] == "down" and "SOCKS" in (result["exits"][0]["error"] or ""), result["exits"])
+        cdp.send("Page.reload", {"ignoreCache": True}, page)
+        cdp.wait_loaded(page)
+        cdp.pump(2)
+        badge = cdp.ev(opts, f"return await chrome.action.getBadgeText({{tabId: {tab_id}}})")
+        check("all exits down: badge shows '!'", badge == "!", repr(badge))
+        check("all exits down: nothing goes direct (no DIRECT in the route)", "DIRECT" not in route(), route())
+        cdp.ev(popup, "location.reload(); return true")
+        time.sleep(0.4)
+        cdp.wait_loaded(popup)
+        alert = cdp.ev(popup, "return document.getElementById('alerts').textContent")
+        check("all exits down: popup explains", "isn’t working" in alert, alert)
+        cdp.screenshot(popup, OUT / "popup-exit-down.png", 340)
+        set_settings(exits=[exit_(SWITCHED)], fallbackDirect=True)
+        check("direct fallback is only added when you ask for it", route().endswith("; DIRECT"), route())
+
+        # ------------------------------------------------ countries: each site through exits in its own country
+        # The relay exit comes out where this PC is; the Tor exit is said to be for another country.
+        home = (status()["health"].get("direct") or {}).get("loc")
+        abroad = "DE" if home == "US" else "US"
+        set_settings(exits=[exit_(RELAY), exit_(TORP, country=abroad, label="Tor")], domains=["imgur.com", "imgur.io", "example.org"],
+                     defaultCountry="*", siteCountries={"imgur.com": abroad, "example.org": home})
+        result = cdp.ev(opts, "return await chrome.runtime.sendMessage({type: 'test'})")
+        time.sleep(1.5)
+        pac_rules, routes = pac_var("RULES"), pac_var("ROUTES")
+        check("countries: each site gets its own country's route", home and pac_rules.get("imgur.com") == abroad and pac_rules.get("example.org") == home and pac_rules.get("imgur.io") == "*", pac_rules)
+        check("countries: a country's route only has the exits there", routes.get(abroad) == f"SOCKS5 127.0.0.1:{TORP}" and routes.get(home) == f"SOCKS5 127.0.0.1:{RELAY}", routes)
+        check("countries: 'any country' sites can use every exit", (routes.get("*") or "").count("SOCKS5") == 2, routes)
+        stored = cdp.ev(opts, "return (await chrome.storage.local.get('settings')).settings")
+        relay = next((e for e in stored["exits"] if e["port"] == RELAY), {})
+        direct = (result.get("direct") or {}).get("loc")
+        check("countries: where an exit comes out is saved for next time", direct and relay.get("country") == direct, f"{relay.get('country')} vs {direct}")
+        plog.clear()
+        cdp.events.clear()
+        cdp.send("Page.navigate", {"url": f"{PAGE_URL}countries.html"}, page)
+        cdp.wait_loaded(page, 60)
+        cdp.pump(3)
+        check("countries: each site goes through the exit in its own country", "example.org:443" in plog.targets("relay") and "i.imgur.com:443" not in plog.targets("relay"), plog.entries())
+
+        set_settings(exits=[exit_(RELAY)], domains=["imgur.com", "example.org"], defaultCountry="*", siteCountries={"example.org": "JP"})
+        plog.clear()
+        cdp.events.clear()
+        cdp.send("Page.navigate", {"url": f"{PAGE_URL}countries.html"}, page)
+        cdp.wait_loaded(page, 60)
+        cdp.pump(3)
+        answered = [e for e in cdp.events if e.get("sessionId") == page and e.get("method") == "Network.responseReceived" and "example.org" in e["params"]["response"]["url"]]
+        check("countries: a site set to a country with no exit fails closed (no exit, no direct)", not answered and "example.org:443" not in plog.targets() and route("JP") == "SOCKS5 127.0.0.1:9", f"{len(answered)} answers, {route('JP')}")
+        t = status(tab_id)["tab"] or {}
+        check("countries: the popup knows why it failed", (t.get("errors", {}).get("example.org") or {}).get("error") == "no-exit:JP", t.get("errors"))
+        cdp.ev(popup, "location.reload(); return true")
+        time.sleep(0.4)
+        cdp.wait_loaded(popup)
+        rows = cdp.ev(popup, "return document.getElementById('page-list').textContent")
+        check("countries: ...and says so", "no exit in Japan" in rows, rows)
+
+        # ------------------------------------------------ settings from Detour 1.0, and SOCKS4
+        old = {"enabled": True, "proxy": exit_(RELAY), "fallbackDirect": False, "domains": IMGUR}
+        cdp.ev(opts, f"await chrome.storage.local.set({{settings: {json.dumps(old)}}}); return true")
+        time.sleep(0.8)
+        check("Detour 1.0 settings become exit 1", route() == f"SOCKS5 127.0.0.1:{RELAY}", route())
+        check("settings saved before countries existed keep using any country", status()["settings"]["defaultCountry"] == "*")
+        set_settings(exits=[exit_(1080, scheme="socks4")])
+        check("SOCKS4 exits are refused (they'd leak DNS lookups)", proxy()["levelOfControl"] == "controllable_by_this_extension")
+
+        # ------------------------------------------------ on/off
+        set_settings(enabled=False)
+        check("switching off releases the proxy setting", proxy()["levelOfControl"] == "controllable_by_this_extension")
+        check("switching off removes the HTTPS rule", cdp.ev(opts, "return (await chrome.declarativeNetRequest.getSessionRules()).length") == 0)
+        set_settings()
+        check("switching on again restores the PAC", proxy()["levelOfControl"] == "controlled_by_this_extension")
+
+        # ------------------------------------------------ screenshots for the README
+        switch.dead = False
+        set_settings(exits=[exit_(SWITCHED), exit_(TORP), exit_(RELAY)])
+        cdp.ev(opts, "return await chrome.runtime.sendMessage({type: 'test'})")
+        cdp.send("Page.navigate", {"url": PAGE_URL}, page)
+        cdp.wait_loaded(page, 60)
+        cdp.pump(2)
+        for s in (opts, popup):
+            cdp.ev(s, "location.reload(); return true")
+            time.sleep(0.4)
+            cdp.wait_loaded(s)
+        cdp.screenshot(popup, OUT / "popup-working.png", 340)
+        cdp.screenshot(popup, OUT / "popup-working-dark.png", 340, dark=True)
+        cdp.screenshot(opts, OUT / "options.png", 820)
+        cdp.screenshot(opts, OUT / "options-dark.png", 820, dark=True)
+        cdp.send("Browser.close")
+        cdp = None
+        proc.wait(20)
+    finally:
+        if cdp:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        tor.terminate()
+        web.shutdown()
+        time.sleep(1.5)
+
+    # ------------------------------------------------ NetLog: any local DNS lookups of detoured sites?
+    # One JSON object per line: the constants first, then each event (robust to a cut-off file).
+    constants, events = {}, []
+    for line in NETLOG.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip().rstrip(",")
+        if line.startswith('{"constants"'):
+            constants = json.loads(line + "}")["constants"]
+        elif line.startswith("{") and '"source"' in line:
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                pass
+    # Brave checks its DNS cache and hosts file for every host, proxied or not; that stays on this
+    # PC. A real lookup shows up as a resolver job, a DNS task and DNS transactions.
+    names = {v: k for k, v in constants.get("logEventTypes", {}).items()}
+    real = {"HOST_RESOLVER_MANAGER_JOB", "HOST_RESOLVER_DNS_TASK", "HOST_RESOLVER_SYSTEM_TASK", "DNS_TRANSACTION", "DNS_TRANSACTION_QUERY"}
+    resolved = [e for e in events if names.get(e.get("type")) in real and "params" in e]
+    lookups = len(resolved)
+    resolver_types = {t for t in real if t in names.values()}
+    leaks = [json.dumps(e["params"])[:160] for e in resolved if "imgur" in json.dumps(e["params"])]
+    print(f"      (netlog: {lookups} real DNS lookup events; imgur in any of them: {bool(leaks)})")
+    check("NetLog was readable and recorded real lookups (of direct sites)", lookups > 0 and resolver_types)
+    check("no local DNS lookup of a detoured site (no DNS leak, even with dns-prefetch)", not leaks, sorted(set(leaks)))
+    shutil.rmtree(work, ignore_errors=True)
+    passed = sum(ok for _, ok in results)
+    print(f"\n{passed}/{len(results)} checks passed")
+
+
+if __name__ == "__main__":
+    main()

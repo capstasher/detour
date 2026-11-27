@@ -1,0 +1,48 @@
+{
+  "manifest_version": 3,
+  "name": "Detour",
+  "version": "1.2.0",
+  "description": "Send only the sites you choose (like Imgur) through a VPN, Tor or proxy in the country you pick. Everything else connects normally.",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzWxI324NPywRr/XjEhahwu1X1cdju+XMeKeC+7ybjp23L/jyrd6vsv0trgWNexTAOV+gKWgvxA0IQF3IGRAit0+ZfD0M1U6TGBk4KkAiPuxGEf2KrrGdF9qWsDG9Yjn8F9WZ6iSgOEJTXJ4PBDD6CZCwKGXC1wb2mda8D98yOTVvmyoAB9sQgpInzanYjhYuNSZl3nyNWWa9T7qrWy9CWrseCl+XM3XU+1RabzJcPZmRD2nFYKxDdkuV26SBDR/3lslx1Md6pEUcjtgSgYLCyz9WQUBIICKZ5n2dZJw18k08K8mlUfSWvS0iJpVuBU4Jg4qi5FCwnGbzqQBJlqnZsQIDAQAB",
+  "permissions": [
+    "proxy",
+    "storage",
+    "webRequest",
+    "webRequestAuthProvider",
+    "declarativeNetRequestWithHostAccess",
+    "contextMenus",
+    "alarms",
+    "nativeMessaging"
+  ],
+  "optional_permissions": [
+    "downloads"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Detour",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/on-16.png",
+      "32": "icons/on-32.png",
+      "48": "icons/on-48.png",
+      "128": "icons/on-128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icons/on-16.png",
+    "32": "icons/on-32.png",
+    "48": "icons/on-48.png",
+    "128": "icons/on-128.png"
+  }
+}

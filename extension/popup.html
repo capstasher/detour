@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Detour</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="top">
+    <img class="logo" id="logo" src="icons/on-32.png" srcset="icons/on-32.png 1x, icons/on-48.png 2x" width="24" height="24" alt="">
+    <div class="title">
+      <strong>Detour</strong>
+      <span id="summary" class="muted small"></span>
+    </div>
+    <label class="switch" title="Turn Detour on or off">
+      <input id="enabled" type="checkbox" role="switch" aria-label="Detour on">
+      <span></span>
+    </label>
+  </header>
+
+  <div id="alerts" class="alerts"></div>
+
+  <section class="page" aria-labelledby="page-label">
+    <div class="section-head">
+      <span id="page-label">This page</span>
+      <span id="page-host" class="host"></span>
+    </div>
+    <ul id="page-list" class="rows"></ul>
+    <div id="site-row" class="site-row" hidden>
+      <span>Always detour <strong id="site-domain"></strong></span>
+      <label class="switch">
+        <input id="site-toggle" type="checkbox" role="switch" aria-labelledby="site-domain">
+        <span></span>
+      </label>
+    </div>
+    <label id="site-country-row" class="site-country-row" hidden>
+      <span class="muted small">through exits in</span>
+      <select id="site-country"></select>
+    </label>
+    <button id="reload" class="btn primary block" type="button" hidden>Reload page to apply</button>
+  </section>
+
+  <footer class="bottom">
+    <div id="test-result" class="test-result" hidden aria-live="polite"></div>
+    <div class="actions">
+      <button id="test" class="btn" type="button">Test connection</button>
+      <button id="settings" class="btn ghost" type="button">Settings</button>
+    </div>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

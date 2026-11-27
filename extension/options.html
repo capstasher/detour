@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Detour settings</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="page-head">
+      <img src="icons/on-48.png" srcset="icons/on-48.png 1x, icons/on-128.png 2x" width="40" height="40" alt="">
+      <div>
+        <h1>Detour</h1>
+        <p class="muted">Sends only the sites you list through an exit in another country. Everything else connects normally.</p>
+      </div>
+      <label class="switch big" title="Turn Detour on or off">
+        <input id="enabled" type="checkbox" role="switch" aria-label="Detour on">
+        <span></span>
+      </label>
+    </header>
+
+    <section class="card" aria-labelledby="exits-title">
+      <div class="card-head">
+        <h2 id="exits-title">Exits</h2>
+        <p class="muted">Where detoured sites come out: servers from your VPN, Tor, or a proxy. Each site uses the exits in its country, in this order, and moves on to the next one if an exit stops working.</p>
+      </div>
+
+      <ol id="exit-list" class="exit-list"></ol>
+      <div id="exit-empty" class="empty-box" hidden>
+        <strong>No exits yet</strong>
+        <span class="muted">Click <b>Add exits</b> to use servers from your VPN, or Tor if you don’t have one.</span>
+      </div>
+
+      <div class="actions-row">
+        <button id="add-open" class="btn primary" type="button" aria-expanded="false" aria-controls="add-panel">Add exits</button>
+        <button id="test" class="btn" type="button">Test connection</button>
+        <button id="scan" class="btn ghost" type="button">Find exits on this PC</button>
+        <button id="add-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="add-exit">Add a proxy by hand</button>
+      </div>
+      <p id="scan-result" class="small muted scan-result" aria-live="polite" hidden></p>
+      <div id="test-result" class="test-result" hidden aria-live="polite"></div>
+
+      <div id="add-panel" class="add-panel" hidden>
+        <div id="helper-missing" class="empty-box" hidden>
+          <strong>Detour’s helper isn’t installed on this PC</strong>
+          <span class="muted">Browsers can’t run VPN connections themselves, so Detour uses a small helper that runs them in the background. Run <b>Install Detour.cmd</b> from the Detour download once, then click <b>Check again</b>.</span>
+          <span class="muted small">Not on Windows? Run <a href="https://github.com/windtf/wireproxy" target="_blank" rel="noopener noreferrer">wireproxy</a> yourself and use <b>Find exits on this PC</b>, or <b>Add a proxy by hand</b>.</span>
+          <div><button id="helper-retry" class="btn small" type="button">Check again</button></div>
+        </div>
+        <div id="add-flow" class="add-flow" hidden>
+          <label class="field country-field"><span>Country</span><select id="add-country"></select></label>
+          <div class="field">
+            <span id="provider-label">Where from</span>
+            <div class="presets" id="providers" role="group" aria-labelledby="provider-label"></div>
+          </div>
+          <div id="provider-steps" class="provider-steps"></div>
+          <div id="add-status" class="add-status" aria-live="polite" hidden></div>
+        </div>
+      </div>
+
+      <form id="add-exit" class="add-exit" hidden novalidate>
+        <div class="presets" id="presets" role="group" aria-label="Common setups"></div>
+        <div class="grid">
+          <label class="field"><span>Type</span><select id="scheme"></select></label>
+          <label class="field grow"><span>Host</span><input id="host" type="text" spellcheck="false" autocomplete="off" placeholder="127.0.0.1"></label>
+          <label class="field"><span>Port</span><input id="port" type="number" min="1" max="65535" inputmode="numeric" placeholder="1080"></label>
+        </div>
+        <div class="grid two" id="auth-row">
+          <label class="field"><span>Username <em class="muted">(optional)</em></span><input id="username" type="text" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span>Password</span><input id="password" type="password" autocomplete="new-password"></label>
+        </div>
+        <p id="socks-note" class="muted small note">Brave can’t send a username or password to a SOCKS proxy. If yours needs one, use its HTTPS address, or add the VPN with <b>Add exits</b> instead.</p>
+        <p id="clear-warning" class="warn-text small" hidden>With the HTTP type, the password travels unencrypted to that server. Use HTTPS if your provider offers it.</p>
+        <p id="exit-error" class="field-error small" hidden></p>
+        <div class="row-end">
+          <button id="add-cancel" class="btn ghost" type="button">Cancel</button>
+          <button class="btn primary" type="submit">Add exit</button>
+        </div>
+      </form>
+
+      <label class="check">
+        <input id="fallback" type="checkbox">
+        <span>If none of a site’s exits work, load it directly. You’ll see its block page instead of an error, and it will see your real IP address.</span>
+      </label>
+
+      <details id="guide" class="guide">
+        <summary>How do exits work?</summary>
+        <ul>
+          <li><b>Add exits</b> sets up a private connection on this PC that only Detour uses. It doesn’t touch the rest of your PC, and your VPN app doesn’t need to be connected:
+            <ul>
+              <li><b>Proton VPN</b> (the free plan works), <b>Mullvad</b>, <b>Surfshark</b> and other VPNs with WireGuard files: Detour opens your VPN’s download page and picks up the file you download.</li>
+              <li><b>NordVPN</b>: paste an access token from your Nord Account and Detour makes the files.</li>
+              <li><b>No VPN?</b> Choose <b>Tor</b>. It’s free and needs no account, but it’s slower and some sites refuse it.</li>
+            </ul>
+          </li>
+          <li><b>Fallbacks:</b> add two or three servers for each country. If one stops working, Detour uses the next.</li>
+          <li><b>Countries:</b> each site goes through exits in the country you choose for it under <b>Sites to detour</b>, so a site that’s only available in Japan can use a Japanese exit while everything else uses the United States.</li>
+        </ul>
+        <details class="more">
+          <summary>Other ways</summary>
+          <ul>
+            <li><b>VPNs with HTTPS proxy servers and “service credentials”:</b> click <b>Add a proxy by hand</b>, choose HTTPS and enter the host, port, username and password.</li>
+            <li><b>Your own server:</b> run <code>ssh -D 1080 you@server</code>, then <b>Add a proxy by hand</b> → <b>SSH tunnel</b>.</li>
+            <li><b>OpenVPN-only VPNs:</b> run <a href="https://github.com/qdm12/gluetun" target="_blank" rel="noopener noreferrer">Gluetun</a> in Docker with its HTTP proxy on, then <b>Add a proxy by hand</b> → <b>Gluetun</b>.</li>
+          </ul>
+        </details>
+      </details>
+    </section>
+
+    <section class="card" aria-labelledby="sites-title">
+      <div class="card-head">
+        <h2 id="sites-title">Sites to detour</h2>
+        <p class="muted">Subdomains are included, so <code>imgur.com</code> also covers <code>i.imgur.com</code>. These sites always load over HTTPS. You can also right-click a broken image and choose <b>Route this site through Detour</b>.</p>
+      </div>
+      <label class="field default-country"><span>Sites go through exits in</span><select id="default-country"></select></label>
+      <form id="add-form" class="add-row">
+        <input id="add-input" type="text" placeholder="example.com" spellcheck="false" autocomplete="off" aria-label="Site to detour">
+        <button class="btn primary" type="submit">Add</button>
+      </form>
+      <p id="add-error" class="field-error small" hidden></p>
+      <ul id="domain-list" class="domain-list"></ul>
+      <p id="domain-empty" class="muted" hidden>No sites yet, so everything connects directly.</p>
+      <div><button id="add-imgur" class="btn small" type="button" hidden>Add the Imgur domains</button></div>
+    </section>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# Windows scripts keep their CRLF line endings exactly as committed: cmd.exe and Windows
+# PowerShell 5.1 expect them, and GitHub's ZIP downloads come straight from the repository.
+*.cmd -text
+*.ps1 -text
+
+# Pictures and icons are binary.
+*.png binary
+*.ico binary
