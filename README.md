@@ -1,6 +1,6 @@
 # Detour
 
-<p align="center"><img src="art/mascot.png" width="220" alt="Ukai-tan, Detour's mascot: a plush-doll girl with teal hair, a black-and-yellow striped eyepatch, an orange safety vest and yellow wellies"><br>
+<p align="center"><img src="art/ukai-tan.png" width="380" alt="Ukai-tan, Detour's mascot, beside a traffic cone and a detour sign: a plush-doll girl with teal hair, a black-and-yellow striped eyepatch, an orange safety vest and yellow wellies"><br>
 <sub>Ukai-tan (迂回たん), Detour's mascot. <i>Ukai</i> is Japanese for "detour".</sub></p>
 
 A browser extension that sends only the sites you pick through an exit in another country.
@@ -205,6 +205,16 @@ your browser treats it as a new extension:
 Upgrading from 1.0 also moves its WireGuard config over as exit 1, and deletes its old
 `wireproxy.log`, which recorded every site wireproxy looked up.
 
+## Meet Ukai-tan
+
+<p align="center"><img src="art/faces.png" width="560" alt="Ukai-tan's faces: her usual smile, happy, worried with a sweat drop, and asleep"></p>
+
+Ukai-tan (迂回たん) is Detour's mascot. *Ukai* means "detour", and *-tan* is a cute way of saying
+*-chan*. Her eyepatch has the black-and-yellow stripes of a road barrier, she wears a safety vest
+and yellow wellies, and she's always happy to show you the way round. She's Detour's toolbar icon
+(asleep while it's off), and she turns up in its settings and install guide. All of her is drawn in
+[`art/mascot.svg`](art/mascot.svg).
+
 ## For maintainers
 
 | Path | What it is |
@@ -219,7 +229,8 @@ Upgrading from 1.0 also moves its WireGuard config over as exit 1, and deletes i
 | `Install Detour.cmd` | Runs the installer |
 | `tests/` | End-to-end tests (headless Brave, real Tor), helper tests and setup tests. See `tests/README.md`. |
 | `art/mascot.svg` | The mascot. Every icon is drawn from it, so edit this rather than the PNGs. |
-| `tools/make_icons.py` | Renders the toolbar icons, setup's `detour.ico` and `art/mascot.png` from the SVG. Needs Pillow, websockets and a Chromium browser. |
+| `tools/make_icons.py` | Renders the toolbar icons, setup's `detour.ico` and all of Ukai-tan's pictures from the SVG. Needs Pillow, websockets and a Chromium browser. |
+| `art/social-preview.png` | The repository's social preview card (GitHub: Settings → Social preview) |
 
 **The extension's ID.** The `key` in `extension/manifest.json` fixes the extension's ID
 (`miikagepjppgohmcaaacildfndpmhooa`), and `$ExtensionIds` in `setup/detour-setup.ps1` lists the

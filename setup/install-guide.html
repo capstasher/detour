@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
   <title>Add Detour to {{BROWSER}}</title>
   <style>
     :root {
@@ -42,13 +42,18 @@
     button.done { background: var(--brand-soft); color: var(--brand-text); }
     .note { margin: 0; padding: 14px 16px; border-radius: 14px; background: var(--brand-soft); }
     .small { font-size: 13px; color: var(--muted); margin: 0; }
+    header { display: flex; align-items: center; gap: 18px; }
+    .ukai { flex: none; width: 96px; height: auto; }
   </style>
 </head>
 <body>
   <main>
     <header>
-      <h1>Add Detour to {{BROWSER}}</h1>
-      <p class="lead">Three steps. Browsers don’t let other programs add extensions or open this page for you, so it’s done by hand once.</p>
+      {{UKAI}}
+      <div>
+        <h1>Add Detour to {{BROWSER}}</h1>
+        <p class="lead">Three steps. Browsers don’t let other programs add extensions or open this page for you, so it’s done by hand once.</p>
+      </div>
     </header>
     <ol>
       <li>

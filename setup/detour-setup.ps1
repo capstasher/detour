@@ -1190,7 +1190,13 @@ function Show-BrowserSteps {
     $template = Join-Path $PSScriptRoot 'install-guide.html'
     if (-not (Test-Path -LiteralPath $template)) { $template = Join-Path $SetupDir 'install-guide.html' }
     $guide = Join-Path $SetupDir 'browser-steps.html'
-    $html = [IO.File]::ReadAllText($template).Replace('{{BROWSER}}', (ConvertTo-Html $browser.Name)).Replace('{{PAGE}}', (ConvertTo-Html $browser.Page)).Replace('{{FOLDER}}', (ConvertTo-Html $ExtensionDir))
+    # Ukai-tan waves hello from the page itself (as a data: URL: the page allows no other images).
+    $picture = Join-Path (Split-Path -Parent $template) 'ukai-tan.png'
+    $ukai = ''
+    if (Test-Path -LiteralPath $picture) {
+        $ukai = '<img class="ukai" alt="Ukai-tan, Detour''s mascot" src="data:image/png;base64,' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($picture)) + '">'
+    }
+    $html = [IO.File]::ReadAllText($template).Replace('{{UKAI}}', $ukai).Replace('{{BROWSER}}', (ConvertTo-Html $browser.Name)).Replace('{{PAGE}}', (ConvertTo-Html $browser.Page)).Replace('{{FOLDER}}', (ConvertTo-Html $ExtensionDir))
     New-Item -ItemType Directory -Force -Path $SetupDir | Out-Null
     Write-Utf8 $guide $html
     if (-not $NoBrowser) { try { Set-Clipboard -Value $browser.Page } catch { } }

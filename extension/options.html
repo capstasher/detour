@@ -28,9 +28,12 @@
       </div>
 
       <ol id="exit-list" class="exit-list"></ol>
-      <div id="exit-empty" class="empty-box" hidden>
-        <strong>No exits yet</strong>
-        <span class="muted">Click <b>Add exits</b> to use servers from your VPN, or Tor if you don’t have one.</span>
+      <div id="exit-empty" class="empty-box mascot-box" hidden>
+        <img src="art/happy.png" width="56" height="56" alt="">
+        <div>
+          <strong>No exits yet</strong>
+          <span class="muted">Click <b>Add exits</b> to use servers from your VPN, or Tor if you don’t have one.</span>
+        </div>
       </div>
 
       <div class="actions-row">
@@ -43,11 +46,14 @@
       <div id="test-result" class="test-result" hidden aria-live="polite"></div>
 
       <div id="add-panel" class="add-panel" hidden>
-        <div id="helper-missing" class="empty-box" hidden>
-          <strong>Detour’s helper isn’t installed on this PC</strong>
-          <span class="muted">Browsers can’t run VPN connections themselves, so Detour uses a small helper that runs them in the background. Run <b>Install Detour.cmd</b> from the Detour download once, then click <b>Check again</b>.</span>
-          <span class="muted small">Not on Windows? Run <a href="https://github.com/windtf/wireproxy" target="_blank" rel="noopener noreferrer">wireproxy</a> yourself and use <b>Find exits on this PC</b>, or <b>Add a proxy by hand</b>.</span>
-          <div><button id="helper-retry" class="btn small" type="button">Check again</button></div>
+        <div id="helper-missing" class="empty-box mascot-box" hidden>
+          <img src="art/worried.png" width="56" height="56" alt="">
+          <div>
+            <strong>Detour’s helper isn’t installed on this PC</strong>
+            <span class="muted">Browsers can’t run VPN connections themselves, so Detour uses a small helper that runs them in the background. Run <b>Install Detour.cmd</b> from the Detour download once, then click <b>Check again</b>.</span>
+            <span class="muted small">Not on Windows? Run <a href="https://github.com/windtf/wireproxy" target="_blank" rel="noopener noreferrer">wireproxy</a> yourself and use <b>Find exits on this PC</b>, or <b>Add a proxy by hand</b>.</span>
+            <div><button id="helper-retry" class="btn small" type="button">Check again</button></div>
+          </div>
         </div>
         <div id="add-flow" class="add-flow" hidden>
           <label class="field country-field"><span>Country</span><select id="add-country"></select></label>

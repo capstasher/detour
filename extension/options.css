@@ -74,6 +74,8 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); out
 .exit-actions { display: flex; gap: 2px; flex: none; }
 .pill { font-size: 11px; font-weight: 650; color: var(--brand-text); background: var(--brand-soft); border-radius: 999px; padding: 1px 8px; }
 .empty-box { display: grid; gap: 2px; padding: 14px; border: 1px dashed var(--line); border-radius: 10px; }
+.mascot-box { grid-template-columns: 56px minmax(0, 1fr); align-items: center; column-gap: 14px; }
+.mascot-box > div { display: grid; gap: 4px; justify-items: start; }
 .actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .row-end { display: flex; justify-content: flex-end; gap: 8px; }
 .add-exit { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
