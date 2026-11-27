@@ -55,11 +55,18 @@ jobs:
         run: python tests/e2e/ui_check.py
         env:
           DETOUR_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+          DETOUR_BROWSER_LOG: ${{ runner.temp }}/browser.log
 
       - name: Extension end to end
         run: python tests/e2e/run_e2e.py
         env:
           DETOUR_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+          DETOUR_BROWSER_LOG: ${{ runner.temp }}/browser.log
+
+      - name: Browser log
+        if: failure()
+        shell: bash
+        run: tail -n 150 "${{ runner.temp }}/browser.log" || true
 
       - name: Screenshots
         if: always()

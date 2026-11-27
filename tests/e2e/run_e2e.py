@@ -66,11 +66,20 @@ BROWSER = find_browser()
 BROWSER_ARGS = os.environ.get("DETOUR_BROWSER_ARGS", "").split()
 NOT_LOADED = ("The browser didn't load the extension. Branded Google Chrome ignores --load-extension, "
               "so use Brave, Chromium or Chrome for Testing (set DETOUR_BROWSER).")
+# What automated Chrome needs everywhere: no keychain prompt on macOS (with nobody there to answer
+# it, the browser waits forever) and no desktop keyring on Linux.
+AUTOMATION_ARGS = ["--use-mock-keychain", "--password-store=basic"]
+# A file for the browser's own log (CI prints it when a step fails).
+BROWSER_LOG = os.environ.get("DETOUR_BROWSER_LOG")
 
 
 def launch_browser(args):
     extra = {} if os.name == "nt" else {"start_new_session": True}
-    return subprocess.Popen([BROWSER, *BROWSER_ARGS, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
+    if not BROWSER_LOG:
+        return subprocess.Popen([BROWSER, *BROWSER_ARGS, *AUTOMATION_ARGS, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
+    with open(BROWSER_LOG, "ab") as log:
+        return subprocess.Popen([BROWSER, *BROWSER_ARGS, *AUTOMATION_ARGS, "--enable-logging=stderr", "--v=0", *args],
+                                stdout=subprocess.DEVNULL, stderr=log, **extra)
 
 
 def kill_browser(proc):
@@ -117,13 +126,13 @@ PAGES = {
 <img id="blocked" src="/blocked.png" width="32">
 <img id="reason" src="/reason.png" width="32">
 </body></html>""",
-    "/http.html": b"""<!doctype html><html><head><meta name="referrer" content="no-referrer"></head><body><img id="imgur" src="http://i.imgur.com/removed.png?e2e=http"></body></html>""",
+    "/http.html": b"""<!doctype html><html><head><meta name="referrer" content="no-referrer"></head><body><img id="imgur" src="http://i.imgur.com/removed.png"></body></html>""",
     "/countries.html": b"""<!doctype html><html><head><meta name="referrer" content="no-referrer"></head><body>
 <img src="https://i.imgur.com/removed.png?e2e=country"><img src="https://example.org/?e2e=country"></body></html>""",
     "/prefetch.html": b"""<!doctype html><html><head><meta name="referrer" content="no-referrer">
 <link rel="dns-prefetch" href="//i.imgur.com"><link rel="dns-prefetch" href="//s.imgur.com">
 <link rel="preconnect" href="https://imgur.com"></head>
-<body><a href="https://imgur.com/gallery">imgur</a><img src="https://i.imgur.com/removed.png?e2e=prefetch"></body></html>""",
+<body><a href="https://imgur.com/gallery">imgur</a><img src="https://i.imgur.com/removed.png"></body></html>""",
 }
 
 
@@ -183,11 +192,16 @@ class CDP:
     def attach(self, target_id):
         return self.send("Target.attachToTarget", {"targetId": target_id, "flatten": True})["sessionId"]
 
-    def find_extension(self, name="Detour", tries=50):
+    def targets(self):
+        """What the browser has open, for messages: 'type url' for each target."""
+        return [f"{t['type']} {t['url'][:100]}" for t in self.send("Target.getTargets")["targetInfos"]]
+
+    def find_extension(self, name="Detour", wait=30):
         """The ID of the named extension, found by asking each extension service worker for its
         manifest. (Chrome for Testing also runs hidden built-in extensions with background.js workers.)"""
         checked = set()
-        for _ in range(tries):
+        end = time.time() + wait
+        while time.time() < end:
             for t in self.send("Target.getTargets")["targetInfos"]:
                 if t["type"] != "service_worker" or not t["url"].startswith("chrome-extension://") or t["targetId"] in checked:
                     continue
@@ -364,7 +378,7 @@ def main():
         ext_id = cdp.find_extension()
         check("extension loads and its service worker starts", ext_id, ext_id)
         if not ext_id:
-            print(NOT_LOADED)
+            print(NOT_LOADED, "Open:", cdp.targets())
             return False
         sw_target = next(t["targetId"] for t in cdp.send("Target.getTargets")["targetInfos"] if t["type"] == "service_worker" and ext_id and ext_id in t["url"])
         sw = cdp.attach(sw_target)
@@ -528,34 +542,52 @@ def main():
         if not rules:
             print("      (service worker console:", sw_console()[-6:], ")")
         check("HTTPS rule covers the detoured sites (not IP addresses)", rules and rules[0]["action"]["type"] == "upgradeScheme" and sorted(rules[0]["condition"]["requestDomains"]) == IMGUR, rules)
-        def served(url_part):
-            """(remote ip:port, status, redirected-from-http) for the page's request matching url_part."""
-            out = None
+        image = "https://i.imgur.com/removed.png"
+
+        def outcome(url):
+            """How the page's request for url ended (events since the last clear): the address that
+            answered and the status, or Chrome's error."""
+            ids, out = set(), None
             for e in cdp.events:
                 if e.get("sessionId") != page:
                     continue
-                if e.get("method") == "Network.responseReceived" and url_part in e["params"]["response"]["url"]:
-                    r = e["params"]["response"]
-                    out = (f"{r.get('remoteIPAddress')}:{r.get('remotePort')}", r.get("status"), r["url"])
+                m, p = e.get("method"), e.get("params", {})
+                if m == "Network.requestWillBeSent" and p["request"]["url"] == url:
+                    ids.add(p["requestId"])
+                elif m == "Network.responseReceived" and p["response"]["url"] == url:
+                    out = (f"{p['response'].get('remoteIPAddress')}:{p['response'].get('remotePort')}", p["response"].get("status"))
+                elif m == "Network.loadingFailed" and p["requestId"] in ids and out is None:
+                    out = ("failed", p.get("errorText"), p.get("blockedReason"))
             return out
 
+        def via_exit(url):
+            """Whether the request went through the exit: Chrome got its answer from the exit's
+            address, or the exit's own log shows the connection (for when the site doesn't answer)."""
+            got = outcome(url)
+            return bool(got and got[0] == f"127.0.0.1:{RELAY}") or "i.imgur.com:443" in plog.targets("relay"), (got, plog.entries())
+
+        # The test pages use the plain image URL, which Imgur's CDN caches. On GitHub's machines the
+        # same image with a query string added got no answer at all.
+        plog.clear()
         cdp.events.clear()
         cdp.send("Page.navigate", {"url": f"{PAGE_URL}http.html"}, page)
         cdp.wait_loaded(page)
         cdp.pump(2)
         upgraded = [e["params"] for e in cdp.events if e.get("sessionId") == page and e.get("method") == "Network.requestWillBeSent"
-                    and e["params"]["request"]["url"].startswith("https://i.imgur.com/removed.png?e2e=http") and e["params"].get("redirectResponse", {}).get("status") == 307]
-        got = served("removed.png?e2e=http")
-        check("plain-http Imgur image is upgraded to HTTPS before it leaves", upgraded and got and got[2].startswith("https://"), got)
-        check("...and goes through the exit", got and got[0] == f"127.0.0.1:{RELAY}", got)
+                    and e["params"]["request"]["url"] == image and e["params"].get("redirectResponse", {}).get("status") == 307
+                    and e["params"]["redirectResponse"]["url"].startswith("http://")]
+        went, seen = via_exit(image)
+        check("plain-http Imgur image is upgraded to HTTPS before it leaves", upgraded and "i.imgur.com:80" not in plog.targets(), seen)
+        check("...and goes through the exit", went, seen)
 
         # ------------------------------------------------ DNS: detoured sites are looked up at the exit
+        plog.clear()
         cdp.events.clear()
         cdp.send("Page.navigate", {"url": f"{PAGE_URL}prefetch.html"}, page)
         cdp.wait_loaded(page)
         cdp.pump(3)
-        got = served("removed.png?e2e=prefetch")
-        check("prefetch page's Imgur image went through the exit", got and got[0] == f"127.0.0.1:{RELAY}", got)
+        went, seen = via_exit(image)
+        check("prefetch page's Imgur image went through the exit", went, seen)
 
         # ------------------------------------------------ password-protected exit as the fallback
         switch.dead = True

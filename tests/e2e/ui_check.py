@@ -21,7 +21,7 @@ try:
     cdp = e2e.CDP(e2e.wait_for_cdp())
     ext = cdp.find_extension()
     if not ext:
-        sys.exit(e2e.NOT_LOADED)
+        sys.exit(f"{e2e.NOT_LOADED}\nOpen: {cdp.targets()}")
     o = cdp.open(f"chrome-extension://{ext}/options.html")
     cdp.wait_loaded(o)
     # Two exits of its own (outside the ports "Find exits on this PC" looks at, so its first-visit
