@@ -64,6 +64,8 @@ def find_browser():
 BROWSER = find_browser()
 # For example --no-sandbox in containers and CI machines that don't allow Chromium's sandbox.
 BROWSER_ARGS = os.environ.get("DETOUR_BROWSER_ARGS", "").split()
+NOT_LOADED = ("The browser didn't load the extension. Branded Google Chrome ignores --load-extension, "
+              "so use Brave, Chromium or Chrome for Testing (set DETOUR_BROWSER).")
 
 
 def launch_browser(args):
@@ -180,6 +182,30 @@ class CDP:
 
     def attach(self, target_id):
         return self.send("Target.attachToTarget", {"targetId": target_id, "flatten": True})["sessionId"]
+
+    def find_extension(self, name="Detour", tries=50):
+        """The ID of the named extension, found by asking each extension service worker for its
+        manifest. (Chrome for Testing also runs hidden built-in extensions with background.js workers.)"""
+        checked = set()
+        for _ in range(tries):
+            for t in self.send("Target.getTargets")["targetInfos"]:
+                if t["type"] != "service_worker" or not t["url"].startswith("chrome-extension://") or t["targetId"] in checked:
+                    continue
+                session = self.attach(t["targetId"])
+                try:
+                    found = self.ev(session, "return chrome.runtime.getManifest().name", timeout=10)
+                except (RuntimeError, TimeoutError):
+                    continue  # not ready yet: ask again next time round
+                finally:
+                    try:
+                        self.send("Target.detachFromTarget", {"sessionId": session})
+                    except RuntimeError:
+                        pass
+                checked.add(t["targetId"])
+                if found == name:
+                    return t["url"].split("/")[2]
+            time.sleep(0.2)
+        return None
 
     def open(self, url):
         return self.attach(self.send("Target.createTarget", {"url": url})["targetId"])
@@ -335,15 +361,11 @@ def main():
     try:
         cdp = CDP(wait_for_cdp())
         print("Browser:", cdp.send("Browser.getVersion")["product"], sys.platform)
-        ext_id = None
-        for _ in range(50):
-            for t in cdp.send("Target.getTargets")["targetInfos"]:
-                if t["type"] == "service_worker" and t["url"].endswith("/background.js"):
-                    ext_id = t["url"].split("/")[2]
-            if ext_id:
-                break
-            time.sleep(0.2)
+        ext_id = cdp.find_extension()
         check("extension loads and its service worker starts", ext_id, ext_id)
+        if not ext_id:
+            print(NOT_LOADED)
+            return False
         sw_target = next(t["targetId"] for t in cdp.send("Target.getTargets")["targetInfos"] if t["type"] == "service_worker" and ext_id and ext_id in t["url"])
         sw = cdp.attach(sw_target)
         cdp.send("Runtime.enable", {}, sw)
@@ -356,9 +378,7 @@ def main():
                 if e.get("sessionId") == sw and e.get("method") == "Runtime.exceptionThrown":
                     out.append(json.dumps(e["params"]["exceptionDetails"])[:300])
             return out
-        if not ext_id:
-            return
-        base = f"chrome-extension://{ext_id}"
+        base =f"chrome-extension://{ext_id}"
         time.sleep(1)
         pages = [t["url"] for t in cdp.send("Target.getTargets")["targetInfos"] if t["type"] == "page"]
         check("settings page opens on first install", any(u.startswith(f"{base}/options.html") for u in pages))

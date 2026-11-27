@@ -172,7 +172,7 @@ function renderPage() {
   }
   for (const [host, e] of Object.entries(t.refused)) {
     if (t.errors[host] || t.stillBlocked[host]) continue;
-    list.append(row('warn', host, `Turned your exit away (HTTP ${e.status}). Sites often do this to Tor; a VPN exit is more reliable.`));
+    list.append(row('warn', host, `Turned your exit away (HTTP ${e.status}). Sites do this to busy shared exits such as Tor and free VPN servers; another exit may work.`));
   }
   for (const [host, e] of Object.entries(t.blocked)) {
     if (findRule(host, rules)) {

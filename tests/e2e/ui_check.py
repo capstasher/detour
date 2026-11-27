@@ -19,11 +19,9 @@ def check(name, cond, detail=""):
     ok.append(bool(cond)); print(("PASS  " if cond else "FAIL  ") + name + (f"  [{detail}]" if detail else ""))
 try:
     cdp = e2e.CDP(e2e.wait_for_cdp())
-    ext = None
-    for _ in range(50):
-        ext = next((t["url"].split("/")[2] for t in cdp.send("Target.getTargets")["targetInfos"] if t["type"] == "service_worker"), None)
-        if ext: break
-        time.sleep(0.2)
+    ext = cdp.find_extension()
+    if not ext:
+        sys.exit(e2e.NOT_LOADED)
     o = cdp.open(f"chrome-extension://{ext}/options.html")
     cdp.wait_loaded(o)
     # Two exits of its own (outside the ports "Find exits on this PC" looks at, so its first-visit
