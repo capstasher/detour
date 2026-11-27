@@ -2,3 +2,4 @@ tests/.cache/
 tests/e2e/out/
 tests/e2e/e2e-*/
 __pycache__/
+dist/

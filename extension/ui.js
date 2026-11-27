@@ -93,7 +93,7 @@ const noExitCountry = (err) => /^no-exit:([A-Z]{2})$/.exec(String(err))?.[1] || 
 
 export function errorHint(err = '') {
   if (noExitCountry(err)) return `Add an exit in ${countryName(noExitCountry(err))} in Detour’s settings, or choose another country for this site.`;
-  if (isNotRunning(err)) return 'Nothing answered at that address. If Detour’s helper made this exit, click Restart next to it in Detour’s settings.';
+  if (isNotRunning(err)) return 'Nothing answered at that address. If it’s Tor, check Tor Browser is open and connected; if it’s a proxy on this computer, check it’s running.';
   if (/SOCKS_CONNECTION/.test(err)) return 'The exit is running but can’t get out. Its VPN server may be down, or the WireGuard file was revoked or has expired.';
   if (/TUNNEL_CONNECTION_FAILED/.test(err)) return 'The proxy refused the connection. Check the type, port and login.';
   if (/PROXY_AUTH|username\/password/.test(err)) return 'The proxy needs a valid username and password.';

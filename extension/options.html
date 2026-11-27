@@ -24,7 +24,7 @@
     <section class="card" aria-labelledby="exits-title">
       <div class="card-head">
         <h2 id="exits-title">Exits</h2>
-        <p class="muted">Where detoured sites come out: servers from your VPN, Tor, or a proxy. Each site uses the exits in its country, in this order, and moves on to the next one if an exit stops working.</p>
+        <p class="muted">Where detoured sites come out: Tor, a proxy from your VPN or a proxy service, or a proxy running on this computer. Each site uses the exits in its country, in this order, and moves on to the next one if an exit stops working.</p>
       </div>
 
       <ol id="exit-list" class="exit-list"></ol>
@@ -32,7 +32,7 @@
         <img src="art/happy.png" width="56" height="56" alt="">
         <div>
           <strong>No exits yet</strong>
-          <span class="muted">Click <b>Add exits</b> to use servers from your VPN, or Tor if you don’t have one.</span>
+          <span class="muted">Click <b>Add exits</b>. Tor is free and needs no account.</span>
         </div>
       </div>
 
@@ -40,51 +40,40 @@
         <button id="add-open" class="btn primary" type="button" aria-expanded="false" aria-controls="add-panel">Add exits</button>
         <button id="test" class="btn" type="button">Test connection</button>
         <button id="scan" class="btn ghost" type="button">Find exits on this PC</button>
-        <button id="add-toggle" class="btn ghost" type="button" aria-expanded="false" aria-controls="add-exit">Add a proxy by hand</button>
       </div>
       <p id="scan-result" class="small muted scan-result" aria-live="polite" hidden></p>
       <div id="test-result" class="test-result" hidden aria-live="polite"></div>
 
       <div id="add-panel" class="add-panel" hidden>
-        <div id="helper-missing" class="empty-box mascot-box" hidden>
-          <img src="art/worried.png" width="56" height="56" alt="">
-          <div>
-            <strong>Detour’s helper isn’t installed on this PC</strong>
-            <span class="muted">Browsers can’t run VPN connections themselves, so Detour uses a small helper that runs them in the background. Run <b>Install Detour.cmd</b> from the Detour download once, then click <b>Check again</b>.</span>
-            <span class="muted small">Not on Windows? Run <a href="https://github.com/windtf/wireproxy" target="_blank" rel="noopener noreferrer">wireproxy</a> yourself and use <b>Find exits on this PC</b>, or <b>Add a proxy by hand</b>.</span>
-            <div><button id="helper-retry" class="btn small" type="button">Check again</button></div>
-          </div>
+        <div class="field">
+          <span id="source-label">Where from</span>
+          <div class="presets" id="sources" role="group" aria-labelledby="source-label"></div>
         </div>
-        <div id="add-flow" class="add-flow" hidden>
-          <label class="field country-field"><span>Country</span><select id="add-country"></select></label>
-          <div class="field">
-            <span id="provider-label">Where from</span>
-            <div class="presets" id="providers" role="group" aria-labelledby="provider-label"></div>
-          </div>
-          <div id="provider-steps" class="provider-steps"></div>
-          <div id="add-status" class="add-status" aria-live="polite" hidden></div>
-        </div>
-      </div>
+        <div id="source-steps" class="provider-steps"></div>
 
-      <form id="add-exit" class="add-exit" hidden novalidate>
-        <div class="presets" id="presets" role="group" aria-label="Common setups"></div>
-        <div class="grid">
-          <label class="field"><span>Type</span><select id="scheme"></select></label>
-          <label class="field grow"><span>Host</span><input id="host" type="text" spellcheck="false" autocomplete="off" placeholder="127.0.0.1"></label>
-          <label class="field"><span>Port</span><input id="port" type="number" min="1" max="65535" inputmode="numeric" placeholder="1080"></label>
-        </div>
-        <div class="grid two" id="auth-row">
-          <label class="field"><span>Username <em class="muted">(optional)</em></span><input id="username" type="text" spellcheck="false" autocomplete="off"></label>
-          <label class="field"><span>Password</span><input id="password" type="password" autocomplete="new-password"></label>
-        </div>
-        <p id="socks-note" class="muted small note">Brave can’t send a username or password to a SOCKS proxy. If yours needs one, use its HTTPS address, or add the VPN with <b>Add exits</b> instead.</p>
-        <p id="clear-warning" class="warn-text small" hidden>With the HTTP type, the password travels unencrypted to that server. Use HTTPS if your provider offers it.</p>
-        <p id="exit-error" class="field-error small" hidden></p>
-        <div class="row-end">
-          <button id="add-cancel" class="btn ghost" type="button">Cancel</button>
-          <button class="btn primary" type="submit">Add exit</button>
-        </div>
-      </form>
+        <form id="add-exit" class="add-exit" hidden novalidate>
+          <div class="presets" id="presets" role="group" aria-label="Common setups"></div>
+          <div class="grid">
+            <label class="field"><span>Type</span><select id="scheme"></select></label>
+            <label class="field grow"><span>Host</span><input id="host" type="text" spellcheck="false" autocomplete="off" placeholder="proxy.example.com"></label>
+            <label class="field"><span>Port</span><input id="port" type="number" min="1" max="65535" inputmode="numeric" placeholder="443"></label>
+          </div>
+          <div class="grid two" id="auth-row">
+            <label class="field"><span>Username <em class="muted">(optional)</em></span><input id="username" type="text" spellcheck="false" autocomplete="off"></label>
+            <label class="field"><span>Password</span><input id="password" type="password" autocomplete="new-password"></label>
+          </div>
+          <p id="socks-note" class="muted small note">Browsers can’t send a username or password to a SOCKS5 proxy. If yours needs one, use its HTTPS address instead.</p>
+          <p id="clear-warning" class="warn-text small" hidden>With the HTTP type, the password travels unencrypted to that server. Use HTTPS if your provider offers it.</p>
+          <p id="names-warning" class="warn-text small" hidden>This type isn’t encrypted on the way to the proxy, so your network can see the names of the sites you send through it (not what’s on them). Use HTTPS if your provider offers it.</p>
+          <p id="exit-error" class="field-error small" hidden></p>
+          <div class="row-end">
+            <button id="add-cancel" class="btn ghost" type="button">Cancel</button>
+            <button class="btn primary" type="submit">Add exit</button>
+          </div>
+        </form>
+
+        <div id="add-status" class="add-status" aria-live="polite" hidden></div>
+      </div>
 
       <label class="check">
         <input id="fallback" type="checkbox">
@@ -94,24 +83,16 @@
       <details id="guide" class="guide">
         <summary>How do exits work?</summary>
         <ul>
-          <li><b>Add exits</b> sets up a private connection on this PC that only Detour uses. It doesn’t touch the rest of your PC, and your VPN app doesn’t need to be connected:
+          <li>An <b>exit</b> is a proxy that detoured sites go through, so they see you in that proxy’s country. Detour can use:
             <ul>
-              <li><b>Proton VPN</b> (the free plan works), <b>Mullvad</b>, <b>Surfshark</b> and other VPNs with WireGuard files: Detour opens your VPN’s download page and picks up the file you download.</li>
-              <li><b>NordVPN</b>: paste an access token from your Nord Account and Detour makes the files.</li>
-              <li><b>No VPN?</b> Choose <b>Tor</b>. It’s free and needs no account, but it’s slower and some sites refuse it.</li>
+              <li><b>Tor</b>: free and needs no account. Open <a href="https://www.torproject.org/download/" target="_blank" rel="noopener noreferrer">Tor Browser</a> and keep it open, and Detour sends sites through its connection. It’s slower than a VPN, some sites refuse it, and it can’t pick a country.</li>
+              <li><b>A proxy from your VPN or a proxy service</b>, if it gives you an HTTPS (or HTTP) proxy address with a username and password.</li>
+              <li><b>A proxy running on this computer</b>: an SSH tunnel to your own server, or <a href="https://github.com/windtf/wireproxy" target="_blank" rel="noopener noreferrer">wireproxy</a> with a WireGuard file from your VPN (Proton VPN’s free plan works). <b>Find exits on this PC</b> spots them.</li>
             </ul>
           </li>
-          <li><b>Fallbacks:</b> add two or three servers for each country. If one stops working, Detour uses the next.</li>
+          <li><b>Fallbacks:</b> add two or three exits for each country. If one stops working, Detour uses the next.</li>
           <li><b>Countries:</b> each site goes through exits in the country you choose for it under <b>Sites to detour</b>, so a site that’s only available in Japan can use a Japanese exit while everything else uses the United States.</li>
         </ul>
-        <details class="more">
-          <summary>Other ways</summary>
-          <ul>
-            <li><b>VPNs with HTTPS proxy servers and “service credentials”:</b> click <b>Add a proxy by hand</b>, choose HTTPS and enter the host, port, username and password.</li>
-            <li><b>Your own server:</b> run <code>ssh -D 1080 you@server</code>, then <b>Add a proxy by hand</b> → <b>SSH tunnel</b>.</li>
-            <li><b>OpenVPN-only VPNs:</b> run <a href="https://github.com/qdm12/gluetun" target="_blank" rel="noopener noreferrer">Gluetun</a> in Docker with its HTTP proxy on, then <b>Add a proxy by hand</b> → <b>Gluetun</b>.</li>
-          </ul>
-        </details>
       </details>
     </section>
 

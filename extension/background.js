@@ -8,10 +8,11 @@
 
 import {
   ANY,
-  LOCAL_EXIT_PORTS,
   MAX_EXITS,
   NO_EXIT_ROUTE,
+  SCAN_PORTS,
   SCHEMES,
+  TOR_PORTS,
   buildPac,
   describeProxy,
   exitKey,
@@ -22,11 +23,13 @@ import {
   isProxyConfigured,
   isWebUrl,
   loadSettings,
+  localExitLabel,
   normalizeSettings,
   proxyToken,
   routeFor,
   ruleSet,
   sendsPasswordInClear,
+  showsSiteNames,
   siteCountry,
   siteDomain,
   updateSettings,
@@ -715,37 +718,40 @@ async function runTest() {
 
 // A scan that's already running is shared: two settings tabs opened together (or a double
 // click) would otherwise each scan, and the later one would undo changes made in between.
-let scanning = null;
-function scanLocalExits() {
-  scanning ||= runScan().finally(() => {
-    scanning = null;
-  });
-  return scanning;
+const scans = new Map(); // 'all' or 'tor' -> the scan in progress
+function scanLocalExits(kind) {
+  if (!scans.has(kind)) scans.set(kind, runScan(kind).finally(() => scans.delete(kind)));
+  return scans.get(kind);
 }
 
-// Looks for exits made by Detour's Windows helper (ports 25344-25351 on this PC) and puts the
-// ones that answer at the top of your list, with Tor last because it's the slowest.
-async function runScan() {
+// Looks for proxies running on this computer (only ever 127.0.0.1): everywhere "Find exits on
+// this PC" looks ('all'), or just Tor Browser and the Tor service ('tor'). A full scan puts the
+// ones that answer at the top of your list, with Tor last because it's the slowest. Finding Tor
+// adds it at the end and leaves everything else alone.
+async function runScan(kind) {
   setSettings(await loadSettings());
+  const ports = kind === 'tor' ? TOR_PORTS : SCAN_PORTS;
   const known = new Map(settings.exits.map((e) => [exitKey(e), e]));
-  const candidates = LOCAL_EXIT_PORTS.map((port) => {
-    const exit = { scheme: 'socks5', host: '127.0.0.1', port, username: '', password: '', label: '', country: '', managed: false };
+  const candidates = ports.map((port) => {
+    const exit = { scheme: 'socks5', host: '127.0.0.1', port, username: '', password: '', label: localExitLabel(port), country: '' };
     return known.get(exitKey(exit)) || exit;
   });
   const probe = await runProbe(candidates, { record: false, fresh: true });
   const found = probe.results
     .filter((r) => !(r.state === 'down' && isNotRunning(r.error)))
-    .sort((a, b) => (a.loc === 'T1') - (b.loc === 'T1') || a.exit.port - b.exit.port);
+    .sort((a, b) => (a.loc === 'T1') - (b.loc === 'T1') || ports.indexOf(a.exit.port) - ports.indexOf(b.exit.port));
   if (found.length) {
     // Record first, so the settings change below doesn't trigger a second check.
     recordHealth(found, probe.direct, { prune: false });
     const next = await changeSettings((s) => {
-      // Local exits that didn't answer are dropped, except ones Detour's helper runs: a stopped
-      // one can be restarted, so it keeps its place after the ones that answered.
-      const foundKeys = new Set(found.map((r) => r.key));
-      const others = s.exits.filter((e) => !isLocalExit(e) || (e.managed && !foundKeys.has(exitKey(e))));
-      const local = found.map((r) => ({ ...r.exit, country: isCountry(r.loc) ? r.loc : r.exit.country }));
-      s.exits = [...local, ...others].slice(0, MAX_EXITS);
+      const scanned = (e) => isLocalExit(e) && ports.includes(e.port);
+      const local = found.map((r) => ({
+        ...r.exit,
+        label: r.exit.label || (r.loc === 'T1' ? 'Tor' : ''),
+        country: isCountry(r.loc) ? r.loc : r.exit.country,
+      }));
+      const others = s.exits.filter((e) => !scanned(e));
+      s.exits = (kind === 'tor' ? [...others, ...local] : [...local, ...others]).slice(0, MAX_EXITS);
     });
     setSettings(next);
     await applyProxy();
@@ -776,9 +782,9 @@ async function statusFor(tabId) {
         port: e.port,
         label: e.label,
         country: exitCountry(e),
-        managed: e.managed,
         hasAuth: Boolean(e.username),
         clearText: sendsPasswordInClear(e),
+        showsSiteNames: showsSiteNames(e),
         local: isLocalExit(e),
       })),
     },
@@ -801,7 +807,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const handlers = {
     status: () => statusFor(Number(msg.tabId)),
     test: () => runTest(),
-    scan: () => scanLocalExits(),
+    scan: () => scanLocalExits('all'),
+    findTor: () => scanLocalExits('tor'),
     // A background-style check (no direct request), e.g. after restarting an exit.
     check: () => probeConfigured(),
   };

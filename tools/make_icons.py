@@ -9,8 +9,6 @@ is found first. Set DETOUR_BROWSER to a browser's path to pick one. Writes:
     extension/icons/on-{16,32,48,128}.png    toolbar and extensions-page icons (her head)
     extension/icons/off-{16,32,48,128}.png   the same, greyed out and asleep, for when Detour is off
     extension/art/{happy,worried}.png        her face for the settings page's notices
-    setup/detour.ico                         Detour setup's Start menu and Apps-list icon
-    setup/ukai-tan.png                       her, waving hello on the "add Detour to your browser" page
     art/mascot.png, art/mascot-head.png      bigger pictures, for the README and store listings
     art/ukai-tan.png                         her road-works scene (README)
     art/faces.png                            her expressions side by side (README)
@@ -39,14 +37,13 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 SVG = ROOT / "art" / "mascot.svg"
 ICONS = ROOT / "extension" / "icons"
-ICO = ROOT / "setup" / "detour.ico"
 ART = ROOT / "art"
 EXT_ART = ROOT / "extension" / "art"
 
 # Icon size -> (detail level, transparent padding in pixels). "m" and "s" are the SVG's simpler
 # versions with thicker lines, for sizes where fine lines would only add mush. "xs" (16 px) also
 # enlarges her eye and eyepatch, which would otherwise be two or three pixels across.
-LEVELS = {16: ("s xs", 0), 24: ("s", 0), 32: ("s", 0), 48: ("m", 1), 64: ("m", 2), 128: ("", 9), 256: ("", 14)}
+LEVELS = {16: ("s xs", 0), 32: ("s", 0), 48: ("m", 1), 128: ("", 9)}
 # How far the outline and white sticker edge reach past the shapes' geometry, in SVG units.
 EDGE = {"": 16, "m": 30, "s": 42, "s xs": 50}
 SUPERSAMPLE = 8
@@ -243,20 +240,16 @@ def main():
         for off in (False, True):
             for size in (16, 32, 48, 128):
                 icon(browser, size, off).save(ICONS / f"{'off' if off else 'on'}-{size}.png", optimize=True)
-        sizes = sorted(LEVELS)
-        frames = [icon(browser, size) for size in sizes]
-        frames[-1].save(ICO, sizes=[(s, s) for s in sizes], append_images=frames[:-1])
         picture(browser, "", 1200).save(ART / "mascot.png", optimize=True)
         picture(browser, "head", 512).save(ART / "mascot-head.png", optimize=True)
         EXT_ART.mkdir(exist_ok=True)
         for mood in ("happy", "worried"):
             icon(browser, 128, mood=mood).save(EXT_ART / f"{mood}.png", optimize=True)
-        picture(browser, "happy", 360).save(ROOT / "setup" / "ukai-tan.png", optimize=True)
         scene = picture(browser, "scene happy sparkles", 900)
         scene.save(ART / "ukai-tan.png", optimize=True)
         row([picture(browser, f"head {mood}".strip(), 300) for mood in ("", "happy", "worried", "sleepy")]).save(ART / "faces.png", optimize=True)
         social_preview(browser, scene).save(ART / "social-preview.png", optimize=True)
-    print(f"Wrote 8 icons to {ICONS}, 2 faces to {EXT_ART}, {ICO.name} and ukai-tan.png to {ICO.parent}, and 6 pictures to {ART}")
+    print(f"Wrote 8 icons to {ICONS}, 2 faces to {EXT_ART} and 6 pictures to {ART}")
 
 
 if __name__ == "__main__":

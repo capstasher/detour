@@ -12,10 +12,16 @@ export const SCHEMES = {
 
 export const IMGUR_DOMAINS = ['imgur.com', 'imgur.io'];
 
-// Detour's Windows helper puts exit 1 on port 25344, exit 2 on 25345 and so on.
 export const MAX_EXITS = 8;
+// Proxies people run on their own computer, which "Find exits on this PC" looks for: Tor
+// Browser (9150) and the Tor service (9050), an SSH tunnel (ssh -D 1080), and 25344-25351, the
+// ports Detour's README suggests for wireproxy and similar tools.
+export const TOR_PORTS = [9150, 9050];
 export const FIRST_LOCAL_PORT = 25344;
 export const LOCAL_EXIT_PORTS = Array.from({ length: MAX_EXITS }, (_, i) => FIRST_LOCAL_PORT + i);
+export const SCAN_PORTS = [...TOR_PORTS, 1080, ...LOCAL_EXIT_PORTS];
+const PORT_LABELS = { 9150: 'Tor Browser', 9050: 'Tor', 1080: 'SSH tunnel' };
+export const localExitLabel = (port) => PORT_LABELS[port] || '';
 
 // A site's country: an ISO 3166 code such as US or JP, or ANY for "whichever exit works".
 export const ANY = '*';
@@ -36,8 +42,9 @@ export const DEFAULT_SETTINGS = {
 export const NO_EXIT_ROUTE = 'SOCKS5 127.0.0.1:9';
 
 export const PROXY_PRESETS = [
-  { id: 'gluetun', label: 'Gluetun (Docker)', hint: 'HTTP proxy on port 8888', proxy: { scheme: 'http', host: '127.0.0.1', port: 8888 } },
   { id: 'ssh', label: 'SSH tunnel', hint: 'ssh -D 1080 you@server', proxy: { scheme: 'socks5', host: '127.0.0.1', port: 1080 } },
+  { id: 'wireproxy', label: 'wireproxy', hint: 'WireGuard, SOCKS5 on 25344', proxy: { scheme: 'socks5', host: '127.0.0.1', port: 25344 } },
+  { id: 'gluetun', label: 'Gluetun (Docker)', hint: 'HTTP proxy on port 8888', proxy: { scheme: 'http', host: '127.0.0.1', port: 8888 } },
 ];
 
 // Suffixes where the "site" is one label further left (example.co.uk, someone.github.io).
@@ -72,8 +79,7 @@ export function isLoopbackHost(host) {
 }
 
 // Returns a clean exit, or null if it can't be used. `label` and `country` describe it (the
-// country is where it's meant to come out; the checks find out where it actually does), and
-// `managed` marks exits that Detour's Windows helper runs.
+// country is where it last came out, as the checks found).
 export function normalizeExit(raw) {
   if (!raw || typeof raw !== 'object' || !SCHEMES[raw.scheme]) return null;
   const host = typeof raw.host === 'string' ? raw.host.trim().toLowerCase() : '';
@@ -90,7 +96,6 @@ export function normalizeExit(raw) {
     password: auth && typeof raw.password === 'string' ? raw.password : '',
     label,
     country: isCountry(raw.country) ? raw.country : '',
-    managed: raw.managed === true && raw.scheme === 'socks5' && isLoopbackHost(host),
   };
 }
 
@@ -99,12 +104,19 @@ export function exitKey(exit) {
 }
 
 export function isLocalExit(exit) {
-  return exit.scheme === 'socks5' && isLoopbackHost(exit.host) && LOCAL_EXIT_PORTS.includes(exit.port);
+  return exit.scheme === 'socks5' && isLoopbackHost(exit.host) && SCAN_PORTS.includes(exit.port);
 }
 
 // Plain-HTTP proxies send the saved password in clear text. That's fine on this PC, not over the internet.
 export function sendsPasswordInClear(exit) {
   return exit.scheme === 'http' && Boolean(exit.username) && !isLoopbackHost(exit.host);
+}
+
+// SOCKS5 and plain-HTTP connections to a proxy aren't encrypted, so on the way to a proxy
+// elsewhere, your network can see the names of the sites sent through it. (Not what's on them:
+// detoured sites always use HTTPS.)
+export function showsSiteNames(exit) {
+  return exit.scheme !== 'https' && !isLoopbackHost(exit.host);
 }
 
 export function normalizeSettings(raw) {

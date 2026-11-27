@@ -1,8 +1,11 @@
 """End-to-end check of the Detour extension in a throwaway headless Brave profile.
 
-The extension is loaded from a copy that can't touch a real Detour install on this PC: it has
-no fixed ID, so Detour's helper never answers it (the helper only talks to the real ID), and
-"Find exits on this PC" looks at test ports 27344-27351 instead of 25344-25351.
+Runs on Windows, macOS and Linux. It needs a browser that still loads unpacked extensions from
+the command line (Brave, Chromium or Chrome for Testing; set DETOUR_BROWSER to pick one) and
+Tor (on the PATH, or set DETOUR_TOR; on Windows the pinned Tor build is downloaded if neither).
+
+The extension is loaded from a copy whose "Find exits on this PC" looks at test ports
+27344-27351 instead of the real ones, so it never sees or touches proxies you actually use.
 
 Exits used:
   27344  nothing
@@ -21,6 +24,7 @@ import os
 import json
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,7 +43,44 @@ except ImportError:
 
 import test_proxies  # noqa: E402
 
-BRAVE = os.environ.get("DETOUR_BRAVE", r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe")
+def find_browser():
+    """Brave, Chromium or Chrome for Testing. (Branded Google Chrome no longer loads unpacked
+    extensions from the command line.)"""
+    chosen = os.environ.get("DETOUR_BROWSER") or os.environ.get("DETOUR_BRAVE")
+    if chosen:
+        return chosen
+    for place in (r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+                  os.path.expandvars(r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"),
+                  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+                  "/Applications/Chromium.app/Contents/MacOS/Chromium"):
+        if Path(place).is_file():
+            return place
+    for name in ("brave-browser", "brave", "chromium", "chromium-browser"):
+        if shutil.which(name):
+            return shutil.which(name)
+    sys.exit("No suitable browser found: install Brave or Chromium, or set DETOUR_BROWSER (Chrome for Testing works).")
+
+
+BROWSER = find_browser()
+# For example --no-sandbox in containers and CI machines that don't allow Chromium's sandbox.
+BROWSER_ARGS = os.environ.get("DETOUR_BROWSER_ARGS", "").split()
+
+
+def launch_browser(args):
+    extra = {} if os.name == "nt" else {"start_new_session": True}
+    return subprocess.Popen([BROWSER, *BROWSER_ARGS, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
+
+
+def kill_browser(proc):
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 EXT = str(ROOT / "extension")
 CACHE = ROOT / "tests" / ".cache"
 OUT = HERE / "out"
@@ -53,7 +94,11 @@ IMGUR = ["imgur.com", "imgur.io"]
 results = []
 
 
-def check(name, ok, detail=""):
+def check(name, ok, detail="", soft=False):
+    """soft: a failure is reported as SKIP instead (for checks a third-party site can spoil)."""
+    if soft and not ok:
+        print(f"SKIP  {name}" + (f"  [{mask(detail)}]" if detail else ""))
+        return
     results.append((name, bool(ok)))
     print(("PASS  " if ok else "FAIL  ") + name + (f"  [{mask(detail)}]" if detail != "" else ""), flush=True)
 
@@ -178,28 +223,38 @@ def wait_for_cdp():
     raise RuntimeError("Brave's debugging port never opened")
 
 
-def ensure_tor():
-    """Downloads the Tor build pinned in detour-setup.ps1 (once), checks its SHA-256 and unpacks it."""
-    script = (ROOT / "setup" / "detour-setup.ps1").read_text(encoding="ascii")
-    block = script[script.index("$Tor = @{"):]
-    url = re.search(r"Url\s*=\s*'([^']+)'", block).group(1)
-    m = re.search(r"amd64\s*=\s*@\{\s*File = '([^']+)'; Sha256 = '([0-9A-F]{64})'", block)
-    name, sha = m.group(1), m.group(2)
+# Tor for the tests: DETOUR_TOR, or tor on the PATH, or on Windows this pinned Tor expert
+# bundle (checked against its SHA-256, then cached in tests/.cache).
+TOR_PIN = (
+    "https://archive.torproject.org/tor-package-archive/torbrowser/16.0.1/tor-expert-bundle-windows-x86_64-16.0.1.tar.gz",
+    "9EED3C3FF1FE43DF034CE360196C9EC95472560D77FF55614D0CD5120EDEA27B",
+)
+
+
+def find_tor():
+    """Returns (path to tor, folder with its geoip files or None to use Tor's own)."""
+    chosen = os.environ.get("DETOUR_TOR") or shutil.which("tor")
+    if chosen:
+        return chosen, None
+    if os.name != "nt":
+        sys.exit("These tests need Tor: install it (apt install tor, brew install tor...) or set DETOUR_TOR.")
+    url, sha = TOR_PIN
+    name = url.rsplit("/", 1)[1]
     target = CACHE / name.replace(".tar.gz", "")
-    if (target / "tor" / "tor.exe").exists():
-        return target
-    CACHE.mkdir(parents=True, exist_ok=True)
-    archive = CACHE / name
-    if not archive.exists():
-        print(f"Downloading {name}")
-        urllib.request.urlretrieve(url.replace("{0}", name), archive)
-    if hashlib.sha256(archive.read_bytes()).hexdigest().upper() != sha:
-        archive.unlink()
-        raise RuntimeError(f"{name} doesn't match the pinned SHA-256")
-    target.mkdir()
-    subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "tar.exe"), "-xzf", str(archive), "-C", str(target),
-                    "tor/tor.exe", "data/geoip", "data/geoip6"], check=True)
-    return target
+    exe = target / "tor" / "tor.exe"
+    if not exe.exists():
+        CACHE.mkdir(parents=True, exist_ok=True)
+        archive = CACHE / name
+        if not archive.exists():
+            print(f"Downloading {name}")
+            urllib.request.urlretrieve(url, archive)
+        if hashlib.sha256(archive.read_bytes()).hexdigest().upper() != sha:
+            archive.unlink()
+            raise RuntimeError(f"{name} doesn't match the pinned SHA-256")
+        target.mkdir(exist_ok=True)
+        subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "tar.exe"), "-xzf", str(archive), "-C", str(target),
+                        "tor/tor.exe", "data/geoip", "data/geoip6"], check=True)
+    return str(exe), target / "data"
 
 
 TOR = None
@@ -209,11 +264,14 @@ def start_tor(workdir):
     data = workdir / "tor-data"
     data.mkdir()
     torrc = workdir / "torrc"
-    torrc.write_text(
-        f"SocksPort 127.0.0.1:{TORP}\nClientOnly 1\nExcludeExitNodes {{gb}},{{??}}\nDataDirectory {data}\n"
-        f"GeoIPFile {TOR / 'data' / 'geoip'}\nGeoIPv6File {TOR / 'data' / 'geoip6'}\nLog notice stdout\nMaxCircuitDirtiness 15\n"
-    )
-    proc = subprocess.Popen([str(TOR / "tor" / "tor.exe"), "-f", str(torrc), "--defaults-torrc", str(workdir / "none")],
+    exe, geo = TOR
+    lines = [f"SocksPort 127.0.0.1:{TORP}", "ClientOnly 1", "ExcludeExitNodes {gb},{??}", f"DataDirectory {data}",
+             "Log notice stdout", "MaxCircuitDirtiness 15"]
+    if geo:
+        lines += [f"GeoIPFile {geo / 'geoip'}", f"GeoIPv6File {geo / 'geoip6'}"]
+    torrc.write_text("\n".join(lines) + "\n")
+    (workdir / "none").write_text("")
+    proc = subprocess.Popen([exe, "-f", str(torrc), "--defaults-torrc", str(workdir / "none")],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     start = time.time()
     for line in proc.stdout:
@@ -231,9 +289,8 @@ def exit_(port, scheme="socks5", host="127.0.0.1", **extra):
 
 
 def extension_copy(dest):
-    """Copies the extension so it can't touch a real Detour install: without the manifest's "key"
-    (which fixes its ID; Detour's helper only answers that ID), and with "Find exits on this PC"
-    looking at test ports instead of the real exits' ports."""
+    """Copies the extension so it can't touch proxies you really use: "Find exits on this PC" and
+    "Find Tor" look at test ports instead of the real ones. (The fixed ID goes too.)"""
     shutil.copytree(EXT, dest)
     manifest = Path(dest, "manifest.json")
     data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -241,8 +298,12 @@ def extension_copy(dest):
     manifest.write_text(json.dumps(data, indent=2), encoding="utf-8")
     rules = Path(dest, "lib", "rules.js")
     text = rules.read_text(encoding="utf-8")
-    assert "export const FIRST_LOCAL_PORT = 25344;" in text
-    rules.write_text(text.replace("export const FIRST_LOCAL_PORT = 25344;", f"export const FIRST_LOCAL_PORT = {TEST_FIRST_PORT};"), encoding="utf-8")
+    for old, new in (("export const FIRST_LOCAL_PORT = 25344;", f"export const FIRST_LOCAL_PORT = {TEST_FIRST_PORT};"),
+                     ("export const TOR_PORTS = [9150, 9050];", f"export const TOR_PORTS = [{TORP}];"),
+                     ("export const SCAN_PORTS = [...TOR_PORTS, 1080, ...LOCAL_EXIT_PORTS];", "export const SCAN_PORTS = [...LOCAL_EXIT_PORTS];")):
+        assert old in text, old
+        text = text.replace(old, new)
+    rules.write_text(text, encoding="utf-8")
     return str(dest)
 
 
@@ -257,27 +318,23 @@ def main():
     web = http.server.ThreadingHTTPServer(("127.0.0.1", WEB), Handler)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     global TOR
-    TOR = ensure_tor()
+    TOR = find_tor()
     tor = start_tor(work)
 
     profile = work / "profile"
     ext = extension_copy(work / "extension")
     if NETLOG.exists():
         NETLOG.unlink()
-    proc = subprocess.Popen(
-        [
-            BRAVE, "--headless=new", f"--user-data-dir={profile}", f"--remote-debugging-port={CDP_PORT}",
-            f"--load-extension={ext}", f"--disable-extensions-except={ext}",
-            "--disable-features=DisableLoadExtensionCommandLineSwitch", f"--log-net-log={NETLOG}",
-            "--no-first-run", "--no-default-browser-check", "--disable-component-update", "about:blank",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    proc = launch_browser([
+        "--headless=new", f"--user-data-dir={profile}", f"--remote-debugging-port={CDP_PORT}",
+        f"--load-extension={ext}", f"--disable-extensions-except={ext}",
+        "--disable-features=DisableLoadExtensionCommandLineSwitch", f"--log-net-log={NETLOG}",
+        "--no-first-run", "--no-default-browser-check", "--disable-component-update", "about:blank",
+    ])
     cdp = None
     try:
         cdp = CDP(wait_for_cdp())
-        print("Brave:", cdp.send("Browser.getVersion")["product"])
+        print("Browser:", cdp.send("Browser.getVersion")["product"], sys.platform)
         ext_id = None
         for _ in range(50):
             for t in cdp.send("Target.getTargets")["targetInfos"]:
@@ -331,18 +388,20 @@ def main():
             cdp.ev(opts, f"await chrome.storage.local.set({{settings: {json.dumps(s)}}}); return true")
             time.sleep(0.8)
 
-        # ------------------------------------------------ first visit: Find exits on this PC
+        # ------------------------------------------------ first visit: Find Tor, Find exits on this PC
         st = status()
         check("a fresh install sends sites through the United States by default", st["settings"]["defaultCountry"] == "US", st["settings"]["defaultCountry"])
-        for _ in range(80):
-            st = status()
-            if st["health"]["lastProbeAt"]:
-                break
-            time.sleep(0.5)
+        check("with no exits yet, the settings page opens on Add exits", cdp.ev(opts, "return !document.getElementById('add-panel').hidden"))
+        found = cdp.ev(opts, "return await chrome.runtime.sendMessage({type: 'findTor'})")
+        exits_now = cdp.ev(opts, "return (await chrome.storage.local.get('settings')).settings.exits")
+        tor_exit = next((e for e in exits_now if e["port"] == TORP), {})
+        check("Find Tor finds Tor running on this computer and adds it", len(found.get("found", [])) == 1 and tor_exit.get("label") == "Tor", f"{found.get('found')} {tor_exit}")
+        cdp.ev(opts, "return await chrome.runtime.sendMessage({type: 'scan'})")
+        st = status()
         keys = [e["key"] for e in st["settings"]["exits"]]
         health = st["health"]["exits"]
         print("      scan found:", [(k, health.get(k, {}).get("state"), health.get(k, {}).get("loc")) for k in keys])
-        check("first visit looks for exits by itself", st["health"]["lastProbeAt"] > 0)
+        check("Find exits on this PC checks what it finds", st["health"]["lastProbeAt"] > 0)
         check("scan keeps a running-but-broken exit", f"socks5://127.0.0.1:{SWITCHED}" in keys and health.get(f"socks5://127.0.0.1:{SWITCHED}", {}).get("state") == "down")
         check("scan finds the Tor exit and sees the Tor network", health.get(f"socks5://127.0.0.1:{TORP}", {}).get("loc") == "T1", health.get(f"socks5://127.0.0.1:{TORP}"))
         check("scan spots an exit that doesn't change your IP", health.get(f"socks5://127.0.0.1:{RELAY}", {}).get("state") == "not-detouring")
@@ -438,8 +497,9 @@ def main():
             headers = {k.lower(): v for k, v in resp[0]["headers"].items()}
             size = headers.get("content-length")
             print(f"      (Imgur via Tor: statuses {statuses}, last content-length={size}; the UK placeholder is 34641 bytes)")
-        check("through Tor, Imgur serves the real image (not the UK placeholder)", resp and resp[0]["status"] == 200 and size and size != "34641", f"{statuses} {size}")
-        check("the image loads in the page", cdp.ev(page, "return document.getElementById('imgur').naturalWidth") > 0)
+        flaky = bool(os.environ.get("CI"))
+        check("through Tor, Imgur serves the real image (not the UK placeholder)", resp and resp[0]["status"] == 200 and size and size != "34641", f"{statuses} {size}", soft=flaky)
+        check("the image loads in the page", cdp.ev(page, "return document.getElementById('imgur').naturalWidth") > 0, soft=flaky)
 
         # ------------------------------------------------ HTTPS upgrade for detoured sites
         set_settings(exits=[exit_(RELAY)])
@@ -591,7 +651,7 @@ def main():
         proc.wait(20)
     finally:
         if cdp:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            kill_browser(proc)
         tor.terminate()
         web.shutdown()
         time.sleep(1.5)
@@ -622,7 +682,8 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     passed = sum(ok for _, ok in results)
     print(f"\n{passed}/{len(results)} checks passed")
+    return passed == len(results)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(0 if main() else 1)
