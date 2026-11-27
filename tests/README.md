@@ -5,9 +5,10 @@ Apps list and the browsers' registration of Detour's helper alone, and they chec
 
 ## Extension: `e2e/run_e2e.py`
 
-Loads a copy of the extension (without its fixed ID, so a Detour helper installed on this PC
-can't answer it) into a throwaway headless Brave profile and checks the following against local
-test proxies and a real Tor client:
+Loads a copy of the extension into a throwaway headless Brave profile, and checks the following
+against local test proxies and a real Tor client. The copy can't touch a real Detour install on
+this PC: it has no fixed ID, so Detour's helper won't answer it, and "Find exits on this PC" looks
+at test ports instead of your exits' ports.
 
 - routing, and routing each site through its own country's exits (and failing closed when a
   country has none)
@@ -32,13 +33,11 @@ python tests/e2e/helper_check.py
 ```
 
 - **Ports:**
-  - `25345`–`25347` (test exits)
+  - `27344`–`27351` (where the test copy looks for exits; test exits on `27345`–`27347`)
   - `26440` (helper_check's sandbox exit)
   - `18081` (test web server)
   - `18083` (test HTTP proxy)
   - `9339` (Brave debugging)
-- **Your real exit:** whatever already listens on `25344` (your real Detour exit, if you have one)
-  is found by the scan, checked once and then left alone.
 - **Brave location:** set `DETOUR_BRAVE` if Brave isn't in the default place.
 - **Tor:** the pinned Tor build is downloaded once into `tests/.cache`, after its SHA-256 is
   checked.

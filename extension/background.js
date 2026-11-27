@@ -713,9 +713,19 @@ async function runTest() {
   return lastTest;
 }
 
+// A scan that's already running is shared: two settings tabs opened together (or a double
+// click) would otherwise each scan, and the later one would undo changes made in between.
+let scanning = null;
+function scanLocalExits() {
+  scanning ||= runScan().finally(() => {
+    scanning = null;
+  });
+  return scanning;
+}
+
 // Looks for exits made by Detour's Windows helper (ports 25344-25351 on this PC) and puts the
 // ones that answer at the top of your list, with Tor last because it's the slowest.
-async function scanLocalExits() {
+async function runScan() {
   setSettings(await loadSettings());
   const known = new Map(settings.exits.map((e) => [exitKey(e), e]));
   const candidates = LOCAL_EXIT_PORTS.map((port) => {

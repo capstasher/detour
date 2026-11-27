@@ -1,14 +1,15 @@
 """End-to-end check of the Detour extension in a throwaway headless Brave profile.
 
-The extension is loaded from a copy without its fixed ID, so a Detour helper installed on this
-PC never answers it (the helper only talks to the real ID).
+The extension is loaded from a copy that can't touch a real Detour install on this PC: it has
+no fixed ID, so Detour's helper never answers it (the helper only talks to the real ID), and
+"Find exits on this PC" looks at test ports 27344-27351 instead of 25344-25351.
 
-Exits used (ports 25344-25351 are the ones "Find exits on this PC" looks at):
-  25344  whatever is there already (the real Detour 1.0 wireproxy on this PC, if running)
-  25345  test SOCKS5 proxy that can be switched dead (accepts, then refuses every CONNECT)
-  25346  real Tor, started from the downloaded expert bundle
-  25347  test SOCKS5 proxy that relays directly (so it "connects but doesn't detour")
-  25348  nothing
+Exits used:
+  27344  nothing
+  27345  test SOCKS5 proxy that can be switched dead (accepts, then refuses every CONNECT)
+  27346  real Tor, started from the downloaded expert bundle
+  27347  test SOCKS5 proxy that relays directly (so it "connects but doesn't detour")
+  27348  nothing
   18083  test HTTP proxy that wants a password
 Brave also writes a NetLog, which is searched afterwards for local DNS lookups of detoured sites.
 """
@@ -44,7 +45,8 @@ CACHE = ROOT / "tests" / ".cache"
 OUT = HERE / "out"
 NETLOG = OUT / "netlog.json"
 WEB, HTTPP, CDP_PORT = 18081, 18083, 9339
-SWITCHED, TORP, RELAY, NOTHING = 25345, 25346, 25347, 25348
+TEST_FIRST_PORT = 27344  # where the test copy's "Find exits on this PC" looks
+SWITCHED, TORP, RELAY, NOTHING = 27345, 27346, 27347, 27348
 PAGE_URL = f"http://127.0.0.1:{WEB}/"
 IMGUR = ["imgur.com", "imgur.io"]
 
@@ -229,13 +231,18 @@ def exit_(port, scheme="socks5", host="127.0.0.1", **extra):
 
 
 def extension_copy(dest):
-    """Copies the extension without the manifest's "key", which fixes its ID. A Detour helper
-    installed on this PC only answers that ID, so tests can never reach it."""
+    """Copies the extension so it can't touch a real Detour install: without the manifest's "key"
+    (which fixes its ID; Detour's helper only answers that ID), and with "Find exits on this PC"
+    looking at test ports instead of the real exits' ports."""
     shutil.copytree(EXT, dest)
     manifest = Path(dest, "manifest.json")
     data = json.loads(manifest.read_text(encoding="utf-8"))
     data.pop("key", None)
     manifest.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    rules = Path(dest, "lib", "rules.js")
+    text = rules.read_text(encoding="utf-8")
+    assert "export const FIRST_LOCAL_PORT = 25344;" in text
+    rules.write_text(text.replace("export const FIRST_LOCAL_PORT = 25344;", f"export const FIRST_LOCAL_PORT = {TEST_FIRST_PORT};"), encoding="utf-8")
     return str(dest)
 
 
@@ -336,10 +343,10 @@ def main():
         health = st["health"]["exits"]
         print("      scan found:", [(k, health.get(k, {}).get("state"), health.get(k, {}).get("loc")) for k in keys])
         check("first visit looks for exits by itself", st["health"]["lastProbeAt"] > 0)
-        check("scan keeps a running-but-broken exit (25345)", f"socks5://127.0.0.1:{SWITCHED}" in keys and health.get(f"socks5://127.0.0.1:{SWITCHED}", {}).get("state") == "down")
+        check("scan keeps a running-but-broken exit", f"socks5://127.0.0.1:{SWITCHED}" in keys and health.get(f"socks5://127.0.0.1:{SWITCHED}", {}).get("state") == "down")
         check("scan finds the Tor exit and sees the Tor network", health.get(f"socks5://127.0.0.1:{TORP}", {}).get("loc") == "T1", health.get(f"socks5://127.0.0.1:{TORP}"))
         check("scan spots an exit that doesn't change your IP", health.get(f"socks5://127.0.0.1:{RELAY}", {}).get("state") == "not-detouring")
-        check("scan leaves out ports with nothing running (25348)", f"socks5://127.0.0.1:{NOTHING}" not in keys)
+        check("scan leaves out ports with nothing running", f"socks5://127.0.0.1:{NOTHING}" not in keys)
         check("scan puts Tor last", keys[-1] == f"socks5://127.0.0.1:{TORP}", keys)
         print("      (after scan:", mask(diag()) + ")")
         # The test exits are all over the place, so let sites use any of them.

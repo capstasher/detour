@@ -21,9 +21,14 @@ try {
     }
 } finally {
     Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+    Remove-Item -LiteralPath $mockOut -Force -ErrorAction SilentlyContinue
 }
 if (-not $UnitOnly) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$here\test_setup_integration.ps1"
     if ($LASTEXITCODE) { $failed = $true }
 }
+# The sandboxes are gone by now; remove their (empty) parent folder too.
+$scratch = Join-Path $env:TEMP 'detour-tests'
+if ((Test-Path -LiteralPath $scratch) -and -not (Get-ChildItem -LiteralPath $scratch -Force)) { Remove-Item -LiteralPath $scratch -Force }
 if ($failed) { exit 1 }
