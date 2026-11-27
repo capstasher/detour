@@ -11,7 +11,9 @@ so the tests never see or touch proxies you actually use.
 - **A browser that loads unpacked extensions from the command line:** Brave, Chromium or
   [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/). (Branded Google
   Chrome no longer does.)
-  - It's found by itself in the usual places. Otherwise, set `DETOUR_BROWSER` to its path.
+  - It's found by itself in the usual places. Otherwise, set `DETOUR_BROWSER` to its path. On
+    macOS, use the path inside the app bundle (`…/Google Chrome for Testing.app/Contents/MacOS/…`):
+    Chrome's helper processes don't start when the `.app` folder has been renamed.
   - Where Chromium's sandbox isn't available (some containers and CI machines), set
     `DETOUR_BROWSER_ARGS=--no-sandbox`.
 - **Tor**, on the PATH (`apt install tor`, `brew install tor`), or set `DETOUR_TOR` to it. On
