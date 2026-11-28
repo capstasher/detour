@@ -46,6 +46,19 @@ marquee `store/marquee-1400x560.png`; screenshots (1280×800) in `store/`.
 
 In the dashboard's order. Each text fits its 1,000-character box.
 
+The dashboard warns that broad host permissions may mean an in-depth review. That's expected, and
+it only means a longer wait. Its two suggestions don't fit Detour:
+- `activeTab` only grants one tab, briefly, after a click on the toolbar button. Detour has to
+  answer proxy logins and notice failing exits in the background, on whatever sites the user
+  detours.
+- Listing sites in the manifest needs the sites known in advance, and the user chooses them.
+
+Narrowing host access wouldn't change what users are told either. Chrome treats the `proxy`
+permission as access to all sites: it's flagged "implies full URL access" and can't be optional.
+So the install prompt says "Read and change all your data on all websites" either way. The one
+real alternative is asking for each site as the user adds it (optional host permissions). That
+would cost the automatic "looks blocked" suggestions unless the user opts in.
+
 **Single purpose:**
 
 ```
@@ -126,6 +139,24 @@ Certify all three:
 - [x] I do not use or transfer user data to determine creditworthiness or for lending purposes.
 
 **Privacy policy URL:** https://github.com/capstasher/detour/blob/main/PRIVACY.md
+
+## Test instructions tab
+
+Leave the username and password empty, and put this in the instructions box. Reviewers can't
+test a proxy extension without an exit; Tor gives them one with no account.
+
+```
+Detour sends the sites you list through an "exit" that you provide. It has no servers of its own, so testing needs an exit. The quickest is Tor Browser (free, no account, no credentials needed):
+
+1. Install Tor Browser from https://www.torproject.org/download/, open it and click Connect. Leave it running.
+2. Install Detour. Its settings open on "Add exits". Choose "Tor", then click "Find Tor". Tor is added as an exit.
+3. Click "Let sites use any country" (Tor can't choose a country).
+4. Under "Sites to detour", type torproject.org and click Add.
+5. Open https://check.torproject.org. It says "Congratulations. This browser is configured to use Tor.", because that site now goes through Tor. Every other site still connects directly.
+6. Turn Detour off with the switch at the top of its settings page or popup, and reload: the page now says you are not using Tor.
+
+Detour's toolbar popup shows what was detoured on the current tab, and "Test connection" shows where detoured sites come out.
+```
 
 ## Before each upload
 
