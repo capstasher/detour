@@ -142,20 +142,18 @@ Certify all three:
 
 ## Test instructions tab
 
-Leave the username and password empty, and put this in the instructions box. Reviewers can't
-test a proxy extension without an exit; Tor gives them one with no account.
+Leave the username and password empty, and put this in the instructions box (500 characters at
+most; this is 491). Reviewers can't test a proxy extension without an exit; Tor gives them one
+with no account.
 
 ```
-Detour sends the sites you list through an "exit" that you provide. It has no servers of its own, so testing needs an exit. The quickest is Tor Browser (free, no account, no credentials needed):
-
-1. Install Tor Browser from https://www.torproject.org/download/, open it and click Connect. Leave it running.
-2. Install Detour. Its settings open on "Add exits". Choose "Tor", then click "Find Tor". Tor is added as an exit.
-3. Click "Let sites use any country" (Tor can't choose a country).
-4. Under "Sites to detour", type torproject.org and click Add.
-5. Open https://check.torproject.org. It says "Congratulations. This browser is configured to use Tor.", because that site now goes through Tor. Every other site still connects directly.
-6. Turn Detour off with the switch at the top of its settings page or popup, and reload: the page now says you are not using Tor.
-
-Detour's toolbar popup shows what was detoured on the current tab, and "Test connection" shows where detoured sites come out.
+Detour needs an exit. Easiest: Tor Browser (free, no account).
+1. Install Tor Browser (torproject.org/download), open it, click Connect, leave it open.
+2. Detour's settings open on install: choose Tor, then Find Tor.
+3. Click "Let sites use any country".
+4. Under "Sites to detour", add torproject.org.
+5. Open check.torproject.org: it says "Congratulations. This browser is configured to use Tor." Other sites connect directly.
+6. Switch Detour off and reload: it says you're not using Tor.
 ```
 
 ## Before each upload
