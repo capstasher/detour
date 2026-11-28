@@ -10,7 +10,9 @@ It works for any site that's blocked where you are, and each site can use a diff
 the United States for most things, say, and Japan for a site that only works in Japan.
 
 Detour is one extension for Brave, Chrome, Edge, Vivaldi, Opera and other Chromium browsers, on
-Windows, macOS and Linux alike. There's nothing else to install.
+Windows, macOS and Linux alike. With Tor or a proxy there's nothing else to install. To use your
+VPN's WireGuard file, you also run [wireproxy](#using-your-vpns-wireguard-file-wireproxy), a small
+free program.
 
 ```
 Browser ── imgur.com ─────────► United States: exit 1 ── a proxy from your VPN, US server ──► Imgur
@@ -51,23 +53,39 @@ In Detour's settings, click **Add exits** and choose where the exit comes from:
 - **Fallbacks.** Add two or three exits per country. If one stops working, Detour uses the next.
 - **Up to 8 exits** in total.
 
-### Using a WireGuard file from your VPN (Proton VPN's free plan works)
+### Using your VPN's WireGuard file (wireproxy)
 
-[wireproxy](https://github.com/windtf/wireproxy) turns a WireGuard file into a local proxy, on
-Windows, macOS and Linux. Download a WireGuard configuration from your VPN (for Proton VPN:
-**Downloads → WireGuard configuration**, pick a server in the country you want), then make a file
-called `wireproxy.conf` next to it:
+Browsers can't open VPN connections themselves, so this route takes one small extra program:
+[wireproxy](https://github.com/windtf/wireproxy). It turns a WireGuard file into a proxy on your
+computer. It's free and open source, runs on Windows, macOS and Linux, needs no admin rights, and
+leaves your computer's network settings alone.
 
-```
-WGConfig = ./your-vpn-file.conf
+1. **Make a folder** for the exit, and open a terminal in it.
+2. **Get wireproxy.** Run these two commands (on Windows, type `curl.exe` rather than `curl`):
+   ```
+   curl -LO https://github.com/windtf/wireproxy/releases/latest/download/wireproxy_darwin_all.tar.gz
+   tar -xf wireproxy_darwin_all.tar.gz
+   ```
+   That file is the one for macOS. On Windows, use `wireproxy_windows_amd64.tar.gz`. On Linux,
+   use `wireproxy_linux_amd64.tar.gz`, or `wireproxy_linux_arm64.tar.gz` on ARM. With
+   [Scoop](https://scoop.sh) on Windows, `scoop install wireproxy` works too. Getting it with `curl`
+   also avoids macOS blocking it as a program from an unidentified developer, which can happen if
+   you download it in a browser.
+3. **Get a WireGuard file** from your VPN, for a server in the country you want, and save it in the
+   folder. Proton VPN's free plan works: **Downloads → WireGuard configuration**.
+4. **Make a file called `wireproxy.conf`** in the folder:
+   ```
+   WGConfig = ./your-vpn-file.conf
 
-[Socks5]
-BindAddress = 127.0.0.1:25344
-```
+   [Socks5]
+   BindAddress = 127.0.0.1:25344
+   ```
+5. **Run** `./wireproxy -s -c wireproxy.conf` (just `wireproxy -s -c wireproxy.conf` if Scoop
+   installed it), then click **Find exits on this PC** in Detour.
 
-Run `wireproxy -s -c wireproxy.conf` and click **Find exits on this PC**. For a second server, use
-another folder and port 25345 (and so on, up to 25351).
-
+- **Keep it running.** wireproxy works while its terminal is open. Start it again after you
+  restart your computer.
+- **More servers:** for the next one, use another folder and port 25345 (and so on, up to 25351).
 - **`-s` keeps it quiet.** Without it, wireproxy prints the name of every site it looks up. Don't
   save its output to a file.
 - **Check the `DNS =` line.** If the WireGuard file has none under `[Interface]`, add

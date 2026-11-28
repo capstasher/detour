@@ -12,21 +12,31 @@ Send only the sites you choose through Tor or a proxy in the country you pick. E
 
 **Category:** Privacy & Security
 
-**Description:**
+**Language:** English
+
+**Description** (plain text; it says up front that Detour isn't a VPN, so nobody installs it
+expecting one):
 
 ```
-Detour sends only the sites you choose through an exit in another country, and leaves the rest of your browsing alone.
+Detour sends only the sites you choose through an exit in another country. Everything else connects normally.
 
-Made for sites that are blocked where you are: add the site, and Detour routes it (and its subdomains) through your exit while everything else connects normally.
+It's made for sites that aren't available where you live. Add a site, and Detour sends it (and its subdomains) through your exit, while the rest of your browsing is left alone. Each site can have its own country: the United States by default, Japan for a site that only works in Japan, or any country.
 
-• Choose the country for each site: the United States by default, Japan for a site that only works in Japan, or any country.
-• Exits: Tor Browser (free, no account), a proxy from your VPN or a proxy service, or a proxy you run on your own computer (an SSH tunnel, or wireproxy with a WireGuard file from your VPN).
-• Automatic fallback: add two or three exits per country. If one stops working, Detour moves on to the next.
-• Fails closed: if a site's exits are all down, the site fails rather than quietly loading directly (unless you choose otherwise).
+What you need
+Detour doesn't come with a VPN or servers of its own. You give it an exit, which can be:
+• Tor Browser (free, no account). Keep it open and click Find Tor.
+• A proxy from your VPN or a proxy service, with its username and password.
+• Your VPN's WireGuard file. Browsers can't open VPN connections themselves, so this route uses wireproxy: a small, free, open-source program for Windows, macOS and Linux. It runs on your computer without admin rights and doesn't change your network settings. Many VPN services let you download WireGuard files, some on free plans. Setup takes a few minutes: https://github.com/capstasher/detour#using-your-vpns-wireguard-file-wireproxy
+• Any other proxy on your computer, such as an SSH tunnel.
+
+Features
+• Automatic fallback: give a country two or three exits. If one stops working, Detour moves on to the next.
+• Fails closed: if all of a site's exits are down, the site doesn't load, rather than quietly loading without the detour (unless you choose otherwise).
 • Detoured sites always use HTTPS, and are looked up at the exit, not by your normal DNS server.
-• The toolbar badge shows what was detoured on each page, and suggests sites that look blocked. Right-click a broken image to detour its site.
+• The toolbar button shows what was detoured on each page, and suggests sites that look blocked. Right-click a broken image to detour its site.
 
-Detour has no servers, no accounts, no analytics and no remote code. Your settings stay on your device. It's open source: https://github.com/capstasher/detour
+Privacy
+Detour has no servers, no accounts, no analytics and no remote code, and your settings stay on your device. To check that your exits work and where they come out, it asks Cloudflare's public IP-check page. Detour is open source: https://github.com/capstasher/detour
 ```
 
 **Graphics:** icon `extension/icons/on-128.png`; small promo tile `store/promo-440x280.png`;
