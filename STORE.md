@@ -44,36 +44,80 @@ marquee `store/marquee-1400x560.png`; screenshots (1280×800) in `store/`.
 
 ## Privacy practices tab
 
+In the dashboard's order. Each text fits its 1,000-character box.
+
 **Single purpose:**
-Route the sites the user chooses through a proxy or Tor exit in the country the user picks,
-leaving all other browsing unchanged.
 
-**Permission justifications:**
+```
+Detour sends only the websites the user chooses through an exit (a proxy or Tor connection the user sets up) in the country the user picks, so those sites see the user in that country. All other browsing is left unchanged. Everything else Detour does supports that one purpose: checking that the exits work and where they come out, switching to another exit when one fails, upgrading detoured sites to HTTPS, and showing which requests on a page were detoured or look blocked in the user's country.
+```
 
-| Permission | Justification |
-| --- | --- |
-| `proxy` | Detour's single purpose is routing the sites the user lists through their chosen proxy or Tor exit. It installs a PAC script that sends only those sites to the exits and everything else directly. |
-| `webRequest` | Shows the user which requests on the current page were detoured, failed or were refused, notices responses that look geo-blocked (HTTP 451 or a "not available in your country" status) so it can suggest the site, and notices failing or very slow detoured requests so it can switch to a working exit. Only host names and status codes are used, and nothing leaves the device. |
-| `webRequestAuthProvider` | Answers the login (HTTP 407) of the user's own proxy with the username and password the user entered for it. Never answers websites' login prompts. |
-| `declarativeNetRequestWithHostAccess` | Upgrades plain-HTTP requests to the user's detoured sites to HTTPS, so the proxy or Tor relay can't read or change them. Applies only to the sites on the user's list. |
-| `storage` | Stores the user's settings (sites, countries, exits) on the device. |
-| `contextMenus` | Adds "Route this site through Detour" to the menu for images, videos and links, so the user can detour a site whose image failed to load. |
-| `alarms` | Re-checks the user's exits every few minutes, so a broken exit is noticed and skipped. |
-| Host permission `<all_urls>` | The sites a user detours can be any site, and proxy logins, the HTTPS upgrade and per-page notes all apply to them; spotting geo-blocked responses applies to any page. Page content is never read or changed. |
+**proxy:**
+
+```
+Detour's single purpose is sending the sites the user lists through the user's own proxy or Tor exit. It uses chrome.proxy to set a PAC script that sends those sites (and their subdomains) to the exits in each site's country, and everything else directly. The script is mandatory, and unless the user allows a direct fallback it has none, so a listed site never quietly loads without its exit. Turning Detour off clears the proxy setting.
+```
+
+**storage:**
+
+```
+chrome.storage.local keeps the user's settings on the device: the sites to detour and each one's country, and the user's exits (type, address, port, a name, the country each came out in, and, for HTTP and HTTPS proxies, the username and password the user entered). chrome.storage.session, which stays in memory, keeps the per-tab notes and the latest exit-check results while the browser runs, so they survive the service worker restarting. Nothing is synced or sent anywhere.
+```
+
+**webRequest:**
+
+```
+Detour watches requests in order to: (1) show the user, for the current tab, which requests were detoured and which failed or were turned away; (2) spot responses that look blocked in the user's country (HTTP 451, or status text such as "not available in your country") and suggest detouring that site; (3) notice detoured requests that fail or are very slow, and re-check the exits so it can switch to one that works. It also answers the user's proxy logins (see webRequestAuthProvider). It uses only host names, status codes, status text and error codes. It never reads request or response bodies, headers or cookies, and nothing it sees leaves the device.
+```
+
+**webRequestAuthProvider:**
+
+```
+When one of the user's own HTTP or HTTPS proxies asks for its login (HTTP 407), Detour answers with the username and password the user saved for that proxy. It only answers challenges that come from a proxy (isProxy) whose host and port match one of the user's exits, so it never answers a website's login prompt or any other proxy. If the proxy rejects the login, Detour stops and tells the user instead of retrying.
+```
+
+**declarativeNetRequestWithHostAccess:**
+
+```
+Detour adds one session rule (upgradeScheme) that upgrades plain-HTTP requests to the sites on the user's list to HTTPS, so the proxy or Tor relay carrying them can't read or change them. The rule only covers the user's listed sites, and it's removed when Detour is turned off.
+```
+
+**contextMenus:**
+
+```
+Adds one item, "Route this site through Detour", to the right-click menu for images, video, audio and links. Choosing it adds that item's site to the user's list, for example when an image didn't load because its site is blocked in the user's country.
+```
+
+**alarms:**
+
+```
+Schedules exit checks: a re-check every few minutes while the user has fallback exits, so a broken exit is noticed and skipped, and a single check shortly after a detoured request fails or is very slow.
+```
+
+**Host permission justification** (`<all_urls>`):
+
+```
+The sites a user detours can be any website, and Detour needs access to them to answer their proxy's login (webRequestAuthProvider), upgrade them to HTTPS (declarativeNetRequestWithHostAccess) and note, per tab, which of their requests were detoured or failed (webRequest). Spotting responses that look blocked in the user's country, so Detour can suggest a site, has to work on any page too. Detour has no content scripts: it never reads, changes or injects anything into page content.
+```
 
 **Are you using remote code?** No, I am not using remote code.
 
-**Data usage**, what the extension handles (all of it stays on the device):
+**Data usage.** Google counts data that's only handled on the device
+([FAQ](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq), questions 3
+and 4), so tick these five:
 
-- [x] **Location**: the user's own IP address and country, from exit checks the user starts, to
+- [x] **Personally identifiable information**: the proxy username the user enters, which can be
+  an email address or account name. Google's FAQ lists usernames as personal information.
+- [x] **Authentication information**: the proxy username and password. They're stored on the
+  device and sent only to that proxy, when it asks.
+- [x] **Location**: the user's own IP address and country, from checks the user starts, to
   compare with where the exits come out. Kept in memory only.
-- [x] **Authentication information**: the username and password the user enters for a proxy,
-  stored on the device and sent only to that proxy when it asks.
-- [x] **Web history**: host names of requests on the current tab (to show what was detoured or
-  looked blocked), kept in memory and cleared when the tab or browser closes; and the user's
-  list of sites to detour, stored on the device.
-- [ ] Personally identifiable information, health, financial and payment, personal
-  communications, user activity, website content: not handled.
+- [x] **Web history**: the user's list of sites (stored on the device), and the host names of
+  detoured, blocked or failed requests on each tab (in memory, cleared when the tab closes).
+- [x] **User activity**: the form's example is "network monitoring". Detour watches the browser's
+  requests (host names, status codes and text, errors) to route sites and spot problems.
+- [ ] Health information, financial and payment information, personal communications and
+  website content: not handled. Detour never reads page content.
 
 Certify all three:
 
